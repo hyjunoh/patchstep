@@ -1,0 +1,20 @@
+# 보호 파일 (Gemini --out 금지). 기본 텍스트 정규화.
+# 규칙: 어떤 패턴에도 `-diff`(또는 `binary` 외 diff 억제)를 붙이지 않는다 — 사람 git diff 확인 우회 차단.
+* text=auto eol=lf
+
+*.sh   text eol=lf
+*.py   text eol=lf
+*.tf   text eol=lf
+*.hcl  text eol=lf
+*.rego text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+*.csv  text eol=lf
+
+# 진짜 바이너리만 binary 지정 (텍스트 파일에는 쓰지 않는다)
+*.png binary
+*.jpg binary
+*.pdf binary
+*.zip binary

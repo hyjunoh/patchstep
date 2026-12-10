@@ -1,0 +1,44 @@
+# === Patchstep .gitignore (U-03-8: 첫 커밋 전 배치) ===
+# Terraform 상태·변수·plan (M-03, M-11, M-14)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+tfplan*
+*.tfplan*
+crash.log
+crash.*.log
+
+# 접속 자격·키 (M-14)
+*.ovpn
+*kubeconfig*
+# 예외: ai-reader 토큰 발급 스크립트 자체는 커밋한다(내용에 자격 증명 없음, P3)
+!scripts/make-kubeconfig.sh
+.kube/
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# AI 하네스 로컬 전용
+.agy-calls/
+.claude/settings.local.json
+aiops/.claude/settings.local.json
+
+# 미마스킹 원본·임시 스캔 산출물 (원본은 저장소 밖 ~/s4-preserved-raw/)
+evidence/raw/
+*.raw.log
+tmp-scan/
+*.tar
+
+# 빌드·런타임 부산물
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+
+# 제출 zip (P7에서 저장소 밖 클린 스테이징으로 생성)
+*_최종과제.zip

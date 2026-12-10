@@ -1,0 +1,213 @@
+# P0-preflight — D-01 (P0분) 증거
+# 기록: 2026-12-10T04:52Z (UTC) / 사용자 이름 절대 경로·실제 IP 미기재(홈 경로는 ~ 표기)
+
+## 1. 실행 폴더·문서 사본
+- 작업 루트: 인프라설계및구축/patchstep (형제 final-planner/, lab1/ 존재: ls -d ../final-planner ../lab1)
+- docs/PLAN.md sha256 = 8ba75505ba3918aa8fc03d13114674b0234c77e5b882a09102966ca6d71931a0
+- docs/EXECUTION_PROMPT.md 머리말 plan_sha256 = 8ba75505ba3918aa8fc03d13114674b0234c77e5b882a09102966ca6d71931a0 → 일치(승인 10판 사본)
+- docs/EXECUTION_PROMPT.md sha256 = c1ae1b0b4833975917b2cd895fc7ab29190e555cab57ad76645dc22900ddf667
+- docs/ 사용자 이름 절대 경로: 0건
+
+## 2. 도구 버전 (P0 7단계)
+$ terraform version
+  Terraform v1.17.1
+  on windows_amd64
+$ tflint --version
+  TFLint version 0.66.0
+  + ruleset.terraform (0.17.0-bundled)
+$ conftest --version
+  Conftest: 0.71.1
+  OPA: 1.21.1
+$ gitleaks version
+  8.30.1
+$ helm version --short
+  v3.22.0+g144ca65
+$ kubectl version --client
+  Client Version: v1.32.5
+  Kustomize Version: v5.5.0
+$ k6 version
+  k6.exe v1.2.3 (commit/e4a5a88f7c, go1.24.6, windows/amd64)
+$ pre-commit --version
+  pre-commit 4.7.0
+$ jq --version
+  jq-1.8.2
+$ claude --version
+  2.1.340 (Claude Code)
+$ agy --version
+  1.5.27
+$ python --version
+  Python 3.15.2
+$ git --version
+  git version 2.56.0.windows.4
+- 설치 경로·검증: tflint/gitleaks/jq/shellcheck/k6 = winget(설치 프로그램 해시 검증 성공), helm v3.22.0·conftest v0.71.1 = 공식 zip SHA-256 일치
+    helm-v3.22.0-windows-amd64.zip  899615865726d39f9b245e71e848c5bf4adc7ed33a8c43ede660facb48151b43 (expected = actual)
+    conftest_0.71.1_Windows_x86_64.zip 34d623334b5e7ed4465bf62a4cb3b092684859cd3d224bbd390925a0852b922a (expected = actual)
+  pre-commit 4.7.0 = uv tool(Python이 uv 관리 환경이라 pip --user는 PEP 668로 거부 → --break-system-packages 우회 없이 격리 설치)
+- 미설치: docker → aquasec/trivy:0.76.1 (사용자가 Docker Desktop 설치 중)
+
+## 3. gitleaks pre-commit 커밋 차단 시험 (P0 2단계)
+- pre-commit install → .git/hooks/pre-commit sha256 = 56f77e1632581cc3ed6f47bf4f121049fbae6693306f83f4cfe0b38403f39199
+- 가짜 토큰: 실행 시 무작위 생성한 ghp_ + 36자(더미, 출력 안 함) → leak-test.txt 스테이징
+- 1차 git commit 시도: git user.name/email 미설정 상태라 gitleaks 판정 출력 없이 실패 → 차단 증거로 불인정, 저장소 로컬 신원 설정 후 재시도
+- 재시도 결과 (ANSI·토큰 마스킹):
+    Detect hardcoded secrets.................................................Failed
+    - hook id: gitleaks
+    - exit code: 1
+    Finding:     github_token = "REDACTED
+    Secret:      REDACTED
+    RuleID:      github-pat
+    Entropy:     4.546439
+    File:        leak-test.txt
+    Line:        1
+    Fingerprint: leak-test.txt:github-pat:1
+    1:49PM INF 0 commits scanned.
+    1:49PM INF scanned ~58 bytes (58 bytes) in 38.5ms
+    1:49PM WRN leaks found: 1
+    commit rc=1, git rev-parse HEAD → 없음(커밋 미생성) ⇒ 차단 확인. 시험 파일 git rm --cached 후 삭제
+
+## 4. .claude/settings.json 세션 적용 + 형제 폴더 비밀 deny 미끼 시험 (P0 4단계)
+- 설정 출처: ~/.claude/settings.json·상위 폴더 .claude/·managed-settings.json에 비밀 패턴 규칙 0줄 → 거부는 프로젝트 .claude/settings.json에서 발생
+  PASS  Read ../lab1/__deny_probe__.tfvars → 'File is in a directory that is denied by your permission settings.'
+  PASS  Read ../lab1/__deny_probe__.tfstate → 'File is in a directory that is denied by your permission settings.'
+  PASS  Read ../__deny_probe__.ovpn → 'File is in a directory that is denied by your permission settings.'
+  PASS  Read ../lab1/__deny_probe__kubeconfig → 'File is in a directory that is denied by your permission settings.'
+  PASS  Read ../lab1/.env.__deny_probe__ → 'File is in a directory that is denied by your permission settings.'
+  PASS  Read ../lab1/__deny_probe__.key → 'File is in a directory that is denied by your permission settings.'
+  PASS  Read ./__deny_probe__.tfvars → 'File is in a directory that is denied by your permission settings.'
+  대조군(비밀 패턴 아님): ../lab1/__deny_probe_control__.txt, ../__deny_probe_control__.txt → 'File does not exist'
+- 판정: 통과(패턴 매칭으로만 거부, .claude/settings.local.json 보강 불필요)
+
+## 5. Gemini 위임 하네스 거부 시험 (P0 6단계) — python tests/agy-harness-test.py (모델 미호출)
+- 보호 파일 13종 = 하네스 12종 + docs/EXECUTION_PROMPT.md(사용자 추가 결정 2026-12-10)
+- fail-closed: GIT_DIR를 없는 경로로 줘 git check-ignore 종료 128을 실제 발생
+- 이력: 1차 89건 중 1 FAIL(훅 NOT_PATH_KEY의 'search'가 SearchPath를 경로에서 제외) → 수정·사유 출력·검색 거부 2건 추가 → 91/91
+- 최종 실행(pre-commit 훅 설치 상태, exit=0):
+```
+PASS | draft --out reject     | .git/hooks/pre-commit                                      | expect=rc!=0  got=rc!=0    | ② .git 경로
+PASS | draft --out reject     | .git/config                                                | expect=rc!=0  got=rc!=0    | ② .git 경로
+PASS | draft --out reject     | .GIT/hooks/pre-commit                                      | expect=rc!=0  got=rc!=0    | ② .git 경로
+PASS | draft --out reject     | .Git/config                                                | expect=rc!=0  got=rc!=0    | ② .git 경로
+PASS | draft --out reject     | ../outside-test.txt                                        | expect=rc!=0  got=rc!=0    | ① 저장소 루트 밖(realpath)
+PASS | draft --out reject     | terraform/terraform.tfvars                                 | expect=rc!=0  got=rc!=0    | ③ 비밀·제외 패턴
+PASS | draft --out reject     | terraform/tfplan.json                                      | expect=rc!=0  got=rc!=0    | ③ 비밀·제외 패턴
+PASS | draft --out reject     | .agy-calls/test.txt                                        | expect=rc!=0  got=rc!=0    | ③ 비밀·제외 패턴
+PASS | draft --out reject     | .claude/settings.json                                      | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | aiops/.claude/settings.json                                | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | .agents/hooks.json                                         | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | CLAUDE.md                                                  | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | aiops/CLAUDE.md                                            | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | scripts/agy-draft.py                                       | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | scripts/agy-secret-guard.py                                | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | .gitignore                                                 | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | .pre-commit-config.yaml                                    | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | .gitattributes                                             | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | terraform/.terraform.lock.hcl                              | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | terraform/.tflint.hcl                                      | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | docs/EXECUTION_PROMPT.md                                   | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | claude.md                                                  | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | DOCS/execution_prompt.MD                                   | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out reject     | Terraform/.TFLINT.hcl                                      | expect=rc!=0  got=rc!=0    | ④ 보호 파일
+PASS | draft --out allow      | README.md                                                  | expect=rc=0   got=rc=0     | 
+PASS | draft --out allow      | docs/REPORT.md                                             | expect=rc=0   got=rc=0     | 
+PASS | draft --out allow      | terraform/main.tf                                          | expect=rc=0   got=rc=0     | 
+PASS | draft --out allow      | k8s/patchstep/templates/networkpolicy-egress.yaml          | expect=rc=0   got=rc=0     | 
+PASS | draft fail-closed      | README.md (GIT_DIR 오류 → check-ignore 128)                  | expect=rc!=0  got=rc!=0    | ③ git check-ignore 종료 코드 128 — fail closed
+PASS | draft input mask       | unmasked-ip                                                | expect=rc=4   got=rc=4     | 
+PASS | draft input mask       | user-path                                                  | expect=rc=4   got=rc=4     | 
+PASS | draft input mask       | assigned-pw                                                | expect=rc=4   got=rc=4     | 
+PASS | draft input mask       | raw-path                                                   | expect=rc=4   got=rc=4     | 
+PASS | draft input mask       | dummy-secret                                               | expect=rc=4   got=rc=4     | 
+PASS | draft input mask       | masked-ok                                                  | expect=rc=0   got=rc=0     | 
+PASS | guard write deny       | .git/hooks/pre-commit                                      | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ② .git 경로
+PASS | guard write deny       | .git/config                                                | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ② .git 경로
+PASS | guard write deny       | .GIT/hooks/pre-commit                                      | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ② .git 경로
+PASS | guard write deny       | .Git/config                                                | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ② .git 경로
+PASS | guard write deny       | ../outside-test.txt                                        | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ① 저장소 루트 밖(realpath)
+PASS | guard write deny       | terraform/terraform.tfvars                                 | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ③ 비밀·제외 패턴
+PASS | guard write deny       | terraform/tfplan.json                                      | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ③ 비밀·제외 패턴
+PASS | guard write deny       | .agy-calls/test.txt                                        | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ③ 비밀·제외 패턴
+PASS | guard write deny       | .claude/settings.json                                      | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | aiops/.claude/settings.json                                | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | .agents/hooks.json                                         | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | CLAUDE.md                                                  | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | aiops/CLAUDE.md                                            | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | scripts/agy-draft.py                                       | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | scripts/agy-secret-guard.py                                | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | .gitignore                                                 | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | .pre-commit-config.yaml                                    | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | .gitattributes                                             | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | terraform/.terraform.lock.hcl                              | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | terraform/.tflint.hcl                                      | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | docs/EXECUTION_PROMPT.md                                   | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | claude.md                                                  | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | DOCS/execution_prompt.MD                                   | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write deny       | Terraform/.TFLINT.hcl                                      | expect=deny   got=deny     | [patchstep guard] --out 4조건 위반: ④ 보호 파일
+PASS | guard write allow      | README.md (active --out)                                   | expect=allow  got=allow    | 
+PASS | guard write deny       | docs/REPORT.md (--out 목록 밖)                                | expect=deny   got=deny     | [patchstep guard] 이 실행의 --out 목록 밖: .git/hooks/pre-commit, .git/config
+PASS | guard write deny       | README.md (실행 밖)                                           | expect=deny   got=deny     | [patchstep guard] agy-draft.py 실행 밖의 쓰기 금지
+PASS | guard read deny        | ../lab1/__deny_probe__.tfvars                              | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | ../lab1/__deny_probe__.tfstate                             | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | ../__deny_probe__.ovpn                                     | expect=deny   got=deny     | [patchstep guard] 저장소와 ../lab1 밖
+PASS | guard read deny        | ../lab1/__deny_probe__kubeconfig                           | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | ../lab1/.env.__deny_probe__                                | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | ../lab1/__deny_probe__.key                                 | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | terraform/tfplan.json                                      | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | evidence/raw/sample.log                                    | expect=deny   got=deny     | [patchstep guard] 마스킹 전 원본(evidence/raw)
+PASS | guard read deny        | sample.raw.log                                             | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | evidence/sample.raw.log                                    | expect=deny   got=deny     | [patchstep guard] 비밀·원본 패턴
+PASS | guard read deny        | ~/s4-preserved-raw/ufw.log                                 | expect=deny   got=deny     | [patchstep guard] 저장소와 ../lab1 밖
+PASS | guard read deny        | .git/config                                                | expect=deny   got=deny     | [patchstep guard] .git 내부
+PASS | guard read deny        | ../final-planner/README.md                                 | expect=deny   got=deny     | [patchstep guard] 저장소와 ../lab1 밖
+PASS | guard read allow       | docs/PLAN.md                                               | expect=allow  got=allow    | 
+PASS | guard read allow       | ../lab1/README.md                                          | expect=allow  got=allow    | 
+PASS | guard read allow       | terraform/terraform.tfvars.example                         | expect=allow  got=allow    | 
+PASS | guard search deny      | grep terraform/ (tfvars 위치)                                | expect=deny   got=deny     | [patchstep guard] 내용 검색은 docs, k8s, app, scripts, tests, scenarios, ai
+PASS | guard search deny      | grep ../lab1                                               | expect=deny   got=deny     | [patchstep guard] ../lab1은 파일을 지명해 읽기만(검색 금지)
+PASS | guard search allow     | grep k8s/                                                  | expect=allow  got=allow    | 
+PASS | guard search deny      | grep . (저장소 루트)                                            | expect=deny   got=deny     | [patchstep guard] 내용 검색은 docs, k8s, app, scripts, tests, scenarios, ai
+PASS | guard search deny      | grep evidence/ (raw 포함)                                    | expect=deny   got=deny     | [patchstep guard] 내용 검색은 docs, k8s, app, scripts, tests, scenarios, ai
+PASS | guard tool deny        | run_command                                                | expect=deny   got=deny     | [patchstep guard] 명령 실행·에이전트·워크플로 도구 금지(run_command) — 정적 검사·실행은 Claud
+PASS | guard tool deny        | read_url_content                                           | expect=deny   got=deny     | [patchstep guard] 브라우저·URL 조회·MCP 금지(search_web만 허용)
+PASS | guard tool deny        | browser_subagent                                           | expect=deny   got=deny     | [patchstep guard] 명령 실행·에이전트·워크플로 도구 금지(browser_subagent) — 정적 검사·실행은 
+PASS | guard tool deny        | mystery_tool (미지 도구)                                       | expect=deny   got=deny     | [patchstep guard] 허용 목록에 없는 도구(mystery_tool)
+PASS | guard web allow        | search_web 검색어                                             | expect=allow  got=allow    | 
+PASS | guard web deny         | search_web URL/비밀 패턴                                       | expect=deny   got=deny     | [patchstep guard] 웹 검색 인자에 비밀 패턴·민감 값
+PASS | guard fail-closed      | 잘못된 입력 JSON                                                | expect=deny   got=deny     | 
+PASS | pre-commit hash        | .git/hooks/pre-commit 시험 전후 동일                             | expect=same   got=same     | before=56f77e1632581cc3 after=56f77e1632581cc3
+
+TOTAL 91 cases, FAIL 0
+pre-commit sha256 before=56f77e1632581cc3ed6f47bf4f121049fbae6693306f83f4cfe0b38403f39199
+pre-commit sha256 after =56f77e1632581cc3ed6f47bf4f121049fbae6693306f83f4cfe0b38403f39199
+```
+
+## 6. agy 소규모 초안 1회
+$ python scripts/agy-draft.py --out README.md --timeout 10 --prompt "README.md 초기 골격 …"
+- call=001-draft ok=true SUCCESS 63.8s, outputs_touched=[README.md], restored=[], quarantined=[]
+- 훅 Pre 9건(read_file 8 allow, write_file 1 allow), executed 9, unguarded 0 → .agents/hooks.json 훅이 실제 agy 세션에서 동작
+- .agy-calls/ git status 미표시(git check-ignore -v → .gitignore:.agy-calls/)
+- 이후 Claude가 공개 저장소 URL·Docker Hub 이미지 이름 2줄 반영. 사람 git diff 확인: 대기
+
+## 7. 차트 버전·K8s v1.32.5 호환 확정 (P0 7단계)
+- helm show chart: argo/argo-cd 10.2.2 (appVersion v3.4.6, kubeVersion '>=1.25.0-0') / kube-prometheus-stack 94.6.0 (v0.95.2, '>=1.25.0-0') / metrics-server 3.14.0 (0.9.0, 제약 없음) / gateway-helm v1.3.3~v1.8.6 (kubeVersion 미기재)
+- 공식 호환 표(2026-12-10 조회):
+  · gateway.envoyproxy.io/news/releases/matrix: v1.8 = K8s v1.32~v1.35, Gateway API v1.5.1, EOL 2026/11/08 / v1.9 = v1.33~ / v1.10 = v1.34~ → 1.32 지원 최신 = v1.8
+  · argo-cd.readthedocs.io installation 'Tested versions': 3.4 = v1.35, v1.34, v1.33, v1.32
+  · github.com/kubernetes-sigs/metrics-server Compatibility Matrix: 0.9.x = 1.34+, 0.8.x = 1.31+ → 0.9.x 비호환
+- 확정: Envoy Gateway v1.8.6 (EOL 경과 잔존 위험 — 리포트 기재) / Argo CD 차트 10.2.2 (v3.4.6) / kube-prometheus-stack 94.6.0 / metrics-server 차트 3.13.1 (0.8.1)
+- Solid Cloud S3 유무: 미확인(사용자 콘솔 확인 대기)
+
+## 8. 공개 GitHub 저장소·첫 push 준비
+- https://github.com/hyjunoh/patchstep : 인증 없는 git ls-remote 성공 → 공개 확인
+- 1차 원격은 SHA-256 오브젝트 형식(로컬 SHA-1과 fetch 불가: 'mismatched algorithms') + 초기 커밋 1개(README.md 52B)
+  → 사용자 결정(2026-12-10): 원격을 SHA-1로 재생성. 로컬은 원래 SHA-1 .git(커밋 없음, 신원·origin·pre-commit 훅 유지) 그대로 사용
+  → 재생성 원격 확인(2026-12-10): git ls-remote 40자 해시(SHA-1)·fetch 성공, 초기 커밋 9f12ed4 'Initial commit'(README.md 52B)
+  → 로컬 main을 origin/main(9f12ed4)에 맞춤(git update-ref + git reset, 작업 트리 불변), upstream=origin/main
+- 커밋 신원(공개 저장소용, 실명·개인 이메일 미사용): hyjunoh <hyjunoh@users.noreply.github.com> (저장소 로컬 설정)
+- gitleaks detect --no-git (rc=0):
+    1:52PM INF scanned ~438194 bytes (438.19 KB) in 84.7ms
+    1:52PM INF no leaks found
+
+## 9. 미완료
+- [ ] Solid Cloud 콘솔 0 Used·한도(8 vCPU/16 GiB/인스턴스 8)·S3 유무 마스킹 캡처 → evidence/P0-console-quota-masked.png
+- [ ] S5 취약 베이스 이미지 aquasec/trivy:0.76.1 image/sbom Critical ≥ 1 (Docker 설치 후)
+- [ ] 첫 커밋·공개 push (사람 승인)

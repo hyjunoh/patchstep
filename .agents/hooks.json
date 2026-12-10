@@ -1,0 +1,28 @@
+{
+  "patchstep-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ../scripts/agy-secret-guard.py",
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ../scripts/agy-secret-guard.py post",
+            "timeout": 20
+          }
+        ]
+      }
+    ]
+  }
+}
