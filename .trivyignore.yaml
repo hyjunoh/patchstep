@@ -1,5 +1,11 @@
-# trivy config 예외(사유 기록). CI iac job의 rendered/ 검사에만 --ignorefile로 쓴다.
+# trivy config 예외(사유 기록). CI iac job의 k8s/·rendered/ 검사에 --ignorefile로 쓴다.
+# paths는 검사 대상 폴더 기준 상대 경로다(trivy 0.76.1에서 확인). 다른 파일·다른 규칙은 그대로 실패한다.
+#   - patchstep.yaml: rendered/ 검사(helm template 결과)
+#   - patchstep/templates/deployment-*.yaml: k8s/ 검사(values.yaml에 image.tag가 있어 trivy가 차트를 직접 렌더링)
 misconfigurations:
   - id: KSV-0125
-    paths: ["patchstep.yaml"]
+    paths:
+      - "patchstep.yaml"
+      - "patchstep/templates/deployment-api.yaml"
+      - "patchstep/templates/deployment-valkey.yaml"
     statement: "Docker Hub(docker.io) 이미지 사용 — 커밋 SHA 태그 고정, CI trivy image·SBOM·시크릿 검사로 보상 통제(사설 레지스트리 없음)"

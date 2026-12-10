@@ -78,7 +78,7 @@
 - [x] ① 컷 2 결정 확인: 전부 유지(AIOps·CI·Argo CD 수행), 결정 4(diff 위임) 종료
 - [x] ② `k8s/observability/slo-rules.yaml`(Claude, 기록 8·알림 3, 한 그룹 15s)·`grafana-dashboard.json`(Gemini 007, 패널 11)·`kps-values.yaml` group_wait 30s→10s·`tests/slo-rules.test.yaml`+`tests/slo-rules-test.sh`(promtool 단위 시험) → 정적 검사 전부 통과(그룹 분리로 값 흔들림 적발·수정) → 사람 diff → apply·대시보드 ConfigMap·`helm upgrade kps`(REVISION 2, 17초) → rules health=ok·group_wait 10s(37초 뒤 반영)·사이드카 로드 → 엣지 경유 10분 1,150건 전부 200, SLI 1·p95 9.7 ms·Valkey 96.7%, Patchstep 알림 0건 → `evidence/P3-observability-slo.txt` (Grafana 화면 캡처는 사용자 선택, 미첨부 시 미확인)
 - [ ] ③ CI: `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml`(Gemini 008 + Claude 수정 3건: `needs`·trivy 캐시·`.terraform` 제외) → actionlint 0·trivy 렌더링 rc=0 → [x] 사람 diff → [x] P3 1차 커밋 d710706 push(20:59 KST)
-  → CI 1차 run 48540915921 **failure**(`secrets` 통과, `iac` Terraform 단계 실패) → Linux 컨테이너 재현: lock `h1:` Windows만 → `validate` 실패, tflint는 기본 키 경로 `file()` 실패 → lock linux 해시 추가·CI 더미 키 단계 → 사본에서 전 단계 rc=0 → [x] 사람 diff → [ ] 2차 커밋·push → [ ] Actions Green
+  → CI 1차 run 48540915921 **failure**(`secrets` 통과, `iac` Terraform 단계 실패) → Linux 컨테이너 재현: lock `h1:` Windows만 → `validate` 실패, tflint는 기본 키 경로 `file()` 실패 → lock linux 해시 추가·CI 더미 키 단계 → 사본에서 전 단계 rc=0 → [x] 사람 diff → [x] 2차 커밋 e703ff0 push(21:13 KST) → CI 2차 run 48543408305 **failure**(Terraform·tflint·conftest·Helm 통과, trivy `k8s/`에서 KSV-0125 2건 — values 태그 커밋으로 trivy가 차트를 직접 렌더링) → `.trivyignore.yaml` 경로 2개 추가·`k8s` 검사 `--ignorefile` → 사본 재생 trivy 4단계 rc=0 → [ ] 사람 diff → [ ] 3차 커밋·push → [ ] Actions Green
   · 대시보드 보완(사용자 화면 확인): 5xx 1분 식 `or vector(0)`·임계선 축 범위 → [x] 사람 diff → [ ] ConfigMap 재적용
 - [ ] ③ Argo CD 10.2.2(worker-1 사용률 61%·limits 84% → 일반 모드, dex·notifications·applicationset 끔 검토) → `k8s/argocd/patchstep-app.yaml`(`helm.releaseName: patchstep` 필수 — 차트 셀렉터가 `.Release.Name` 사용, `values.yaml` `image.tag: 4f45b04` 커밋) → 동기화·`git revert` 롤백 → `evidence/P3-cicd-argocd.txt`
 - [ ] ④ 접근 제어·RBAC → `evidence/P4-security-access.txt`
@@ -89,7 +89,7 @@
 - ~~`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴~~ → 해결: 사용자 추가 결정 5(이름 `scripts/make-ai-reader-config.sh`). P3에서 `.gitignore`의 `!scripts/make-kubeconfig.sh` 예외는 새 이름 기준으로 정리.
 - 엣지 80 허용: k6 Job(클러스터 안)은 워커 노드 IP로 edge에 도착 → P4 전 `http_allowed_cidrs` 또는 워커 IP 80 허용 필요(미반영).
 - ~~P3 CI 게이트: 차트 렌더링 trivy KSV-0125~~ → `.trivyignore.yaml`(id+paths `patchstep.yaml` 한정, 사유 기록)로 CI `rendered/` 검사에만 예외.
-- Grafana 파드 메모리 494Mi / limit 512Mi(11:42Z) — OOM 위험. Argo CD 설치 전 재점검(필요 시 kps 값 limit 상향 diff).
+- ~~Grafana OOM 위험~~ → 정정(12:14Z): 494·518Mi는 파드 합계(사이드카 2개 limit 없음), `grafana` 컨테이너는 362Mi·1h 최대 392.6Mi / limit 512Mi(77%), 재시작 0 → 조치 불필요, 추이만 관찰.
 - `PatchstepEgressSpike` 임계 1 MiB/s: S2에서 API·Valkey 파드 오탐 여부 기록(추정 최대 0.53 MB/s), S4 모의 송신은 약 2 MiB/s로 설계(`tests/s4-mock-sender.sh`).
 - Argo CD 전환 뒤 기존 Helm 릴리스 기록(`patchstep` REVISION 1~3)은 남는다 → 이후 `patchstep`에 `helm upgrade` 금지, 리포트에 기록.
 

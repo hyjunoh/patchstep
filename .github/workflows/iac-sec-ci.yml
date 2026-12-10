@@ -152,10 +152,14 @@ jobs:
       - name: Trivy IaC·매니페스트 설정 검사
         run: |
           set -euo pipefail
-          for target in terraform app k8s; do
+          for target in terraform app; do
             docker run --rm -v trivy-cache:/root/.cache -v "$PWD:/src:ro" -w /src "$TRIVY_IMAGE" \
               config --skip-version-check --exit-code 1 --skip-dirs "**/.terraform" "$target"
           done
+          # k8s/는 trivy가 patchstep 차트를 직접 렌더링한다(values.yaml image.tag) — KSV-0125만 경로 한정 예외
+          docker run --rm -v trivy-cache:/root/.cache -v "$PWD:/src:ro" -w /src "$TRIVY_IMAGE" \
+            config --skip-version-check --exit-code 1 \
+            --ignorefile .trivyignore.yaml k8s
           docker run --rm -v trivy-cache:/root/.cache -v "$PWD:/src:ro" -w /src "$TRIVY_IMAGE" \
             config --skip-version-check --exit-code 1 \
             --ignorefile .trivyignore.yaml rendered

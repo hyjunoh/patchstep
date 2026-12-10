@@ -165,3 +165,17 @@
 - 확인 방법: 수정 식을 실제 Prometheus에서 평가(트래픽 구간 0, 무요청 구간 NaN) → JSON 파싱·CR → 사람 diff 확인
 - 판정: **틀림** (적용 후 화면 확인에서 적발)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: A식에 `or vector(0)`, 5xx·p95·송신 패널에 `axisSoftMin 0`·`axisSoftMax`(0.1·0.3 s·1.2 MiB/s). 재발 방지: 비율 식은 분자가 없을 때를 기록 규칙과 대시보드 양쪽에서 같은 방식으로 처리하고, 대시보드는 JSON 검사 뒤 실제 화면까지 확인한다.
+
+### [P3] Grafana 메모리 OOM 위험 오판 (2026-12-10 21:14)
+- 사용 모델: Claude (`kubectl top pod` 해석) / 적발: Argo CD 설치 전 재점검에서 Claude가 컨테이너별 조회로 자체 적발
+- AI 결과 요약: `kubectl top pod`의 파드 합계(494Mi → 518Mi, 컨테이너 3개)를 `grafana` 컨테이너 limit(512Mi)과 비교해 "OOM 위험"으로 보고하고, 사용자에게 limit 상향을 먼저 권했다. 실제로는 `grafana` 컨테이너 362Mi(1시간 최대 392.6Mi, `container_memory_working_set_bytes`), 사이드카 2개(각 약 77Mi)는 limit 없음, 재시작 0.
+- 확인 방법: `kubectl top pod --containers`, 파드 스펙의 컨테이너별 requests/limits, PromQL `max_over_time(container_memory_working_set_bytes{container="grafana"}[1h])`
+- 판정: **틀림** (조치 전 적발, 설정 변경 없음)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 증거(`evidence/P3-observability-slo.txt` 6절)·PROGRESS 정정. 재발 방지: 메모리 한도 판단은 `--containers`로 limit이 걸린 컨테이너 단위로 비교한다.
+
+### [P3] CI 2차 실행 실패 — values.yaml 태그 커밋 뒤 trivy가 차트를 직접 렌더링 (2026-12-10 21:20)
+- 사용 모델: Claude (`k8s/patchstep/values.yaml` `image.tag` 커밋·커밋 전 정적 검사 범위 선택) / 적발: GitHub Actions 2차 실행(run 48543408305, `iac` job 1~11단계 통과, 12단계 "Trivy IaC·매니페스트 설정 검사" 실패) → `git archive` 사본 재현
+- AI 결과 요약: P2까지는 `image.tag`가 비어 있어 trivy가 `k8s/patchstep` 차트를 렌더링하지 못하고 조용히 건너뛰었다(P2 ai-log에 적은 현상). Argo CD용으로 태그를 커밋하자 trivy가 차트를 직접 렌더링해 `k8s/` 검사에서도 KSV-0125 2건(`patchstep/templates/deployment-api.yaml`·`deployment-valkey.yaml`)이 나왔다. 커밋 전에는 바뀐 폴더(`k8s/argocd`)만 검사하고 `k8s/` 전체를 다시 검사하지 않아 놓쳤다.
+- 확인 방법: 사본에서 CI 명령 재현(`k8s` rc=1, KSV-0125 2건) → `.trivyignore.yaml` paths에 두 템플릿 경로 추가·CI `k8s` 검사에 `--ignorefile` → 작업 트리 사본에서 CI trivy 4단계 모두 rc=0, 대조군(예외 파일 없이 `k8s`)은 같은 2건만 검출 → actionlint 0
+- 판정: **틀림** (CI에서 적발, 클러스터 영향 없음)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정(사유·보상 통제는 기존 예외와 동일, 경로 한정). 재발 방지: 값 파일을 바꾸면 그 값을 읽는 모든 검사 대상(차트 폴더 전체)을 다시 검사하고, 커밋 전 CI 게이트 전체를 사본에서 한 번에 재생한다.
