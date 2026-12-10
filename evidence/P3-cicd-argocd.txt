@@ -101,7 +101,13 @@ $ kubectl -n argocd top pods       controller 24Mi · redis 4Mi · repo-server 2
 $ kubectl -n argocd get cm argocd-cm   (Secret 아님)
 timeout.reconciliation=120s  jitter=60s  admin.enabled=true  exec.enabled=false
 resource.exclusions(기본값): - apiGroups ['', discovery.k8s.io]  kinds [Endpoints, EndpointSlice]  … (Lease·*Review·CSR·Cilium·Kyverno 내부 객체)
-# 초기 admin 비밀번호: 사용자가 별도 터미널에서 조회·변경·초기 Secret 삭제(세션은 Secret 조회·생성 금지, 값 미기록)
+# 초기 admin 비밀번호: 사용자가 별도 터미널에서 조회·변경(22:33 KST 전달). 세션은 Secret 조회·생성 금지, 값 미기록
+#   (정정 — 교차 검토 G-05: 처음에는 "초기 Secret 삭제"까지 완료로 적었으나 그때는 미확인이었다)
+# 사용자 터미널 확인(22:58 KST, 관리자 kubeconfig):
+$ kubectl -n argocd get secret argocd-initial-admin-secret
+Error from server (NotFound): secrets "argocd-initial-admin-secret" not found          ← 초기 Secret 삭제됨
+$ kubectl -n argocd get secret -l argocd.argoproj.io/secret-type=repository
+No resources found in argocd namespace.                                                 ← 저장소 자격 증명(배포 키) 없음 = 공개 저장소 HTTPS 풀 동기화
 
 ## 4. patchstep-app 적용 (AppProject patchstep + Application patchstep-app, 기존 helm 릴리스 patchstep 인수)
 # 적용 전(21:54 KST)
@@ -161,7 +167,8 @@ $ git push origin main                21:58:53 KST   9840021..3c8615d  main -> m
 22:00:38 3c8615d Synced Healthy Succeeded api=2/2 pods=3
 22:00:43 3c8615d Synced Healthy Succeeded api=2/2 pods=2
 op started=2026-12-10T13:00:36Z finished=2026-12-10T13:00:37Z automated=true rev=3c8615db83cfc29e51c305aedccb8ad55a8a10b5
-# push → 동기화 시작 103초(폴링 주기 120s+지터 60s 안), → 파드 2개 50초 이내
+# push → 동기화 시작 103초(폴링 주기 120s+지터 60s 안), push → 파드 2개 110초(동기화 시작 후 7초)
+#   (정정 — 교차 검토 G-12: 처음 "50초 이내"는 계산 오류. 5-1도 push 기준: 동기화 시작 32초, 3/3 Ready 42초)
 patchstep-api-7b5f9dc59-g6tb2   ready  restarts 1  start 2026-12-10T09:35:37Z  worker-2(workload)
 patchstep-api-7b5f9dc59-s58wh   ready  restarts 0  start 2026-12-10T09:35:28Z  worker-1(core-ops)
 # 시연 때 생긴 2pxcf만 종료(ReplicaSet은 가장 최근 파드부터 줄인다). replicaset 7b5f9dc59 desired 2 ready 2 rev 3 — 원래 상태 그대로

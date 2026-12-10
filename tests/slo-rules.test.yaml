@@ -129,3 +129,49 @@ tests:
             exp_annotations:
               summary: "patchstep-api 가용성 SLO(99.5%) 에러 버짓을 빠르게 소진 중"
               description: "15분 에러율 26.79%. 15분·5분 창 모두 번레이트 14.4배(에러율 7.2%)를 넘었다. 요청이 없으면 울리지 않는다."
+
+  # 4) 수집 대상 소실(교차 검토 G-14): db-mariadb-node의 up 시계열이 아예 없으면 absent로 0s pending → for 30s → 30s 이후 Firing
+  #    (Endpoints/mariadb 삭제·ServiceMonitor 매칭 깨짐처럼 up == 0조차 기록되지 않는 경우)
+  - name: PatchstepMariaDBHostDown-absent
+    interval: 15s
+    input_series:
+      - series: 'up{job="edge-nginx-node", instance="edge-nginx-node.monitoring.svc:9100", vm="edge-nginx"}'
+        values: '1x8'
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: PatchstepMariaDBHostDown
+        exp_alerts: []
+      - eval_time: 45s
+        alertname: PatchstepMariaDBHostDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              scenario: S1
+              job: db-mariadb-node
+            exp_annotations:
+              summary: "db-mariadb VM node-exporter 수집 실패(호스트 소실 의심)"
+              description: "db-mariadb-node 수집 대상 없음(absent)이 30초 넘게 이어졌다. 런북: 백업 확인 → terraform plan/apply → restore.sh → sync-endpoints.sh."
+
+  # 5) Valkey 히트율(교차 검토 G-10): 전부 miss(콜드 스타트)면 빈 값이 아니라 0
+  - name: ValkeyHitRatio-allMiss
+    interval: 15s
+    input_series:
+      - series: 'patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result="miss"}'
+        values: '0+30x40'
+    promql_expr_test:
+      - expr: sre:valkey_hit:ratio_rate5m
+        eval_time: 6m
+        exp_samples:
+          - labels: 'sre:valkey_hit:ratio_rate5m'
+            value: 0
+
+  # 6) Valkey 우회(VALKEY_BYPASS=true, S2 개선 전)만 있으면 hit·miss가 없어 분모가 비므로 값 없음(0으로 오인하지 않음)
+  - name: ValkeyHitRatio-bypassOnly
+    interval: 15s
+    input_series:
+      - series: 'patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result="bypass"}'
+        values: '0+30x40'
+    promql_expr_test:
+      - expr: sre:valkey_hit:ratio_rate5m
+        eval_time: 6m
+        exp_samples: []

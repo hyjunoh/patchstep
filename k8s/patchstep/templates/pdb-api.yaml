@@ -8,6 +8,9 @@ metadata:
     {{- include "patchstep.apiLabels" . | nindent 4 }}
 spec:
   minAvailable: {{ .Values.pdb.minAvailable }}
+  # Running이지만 Unready인 파드는 예산과 관계없이 축출 허용(기본 IfHealthyBudget이면 API 파드가 모두 Unready일 때
+  # sre-operator의 eviction이 429로 막힌다 — 교차 검토 G-06). 정상(Ready) 파드 보호는 minAvailable 그대로
+  unhealthyPodEvictionPolicy: AlwaysAllow
   selector:
     matchLabels:
       {{- include "patchstep.apiSelectorLabels" . | nindent 6 }}

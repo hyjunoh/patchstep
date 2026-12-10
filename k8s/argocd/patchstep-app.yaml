@@ -20,7 +20,22 @@ spec:
       namespace: patchstep
   # 클러스터 범위 리소스(ClusterRole·CRD·Namespace 등)는 만들 수 없다
   clusterResourceWhitelist: []
-  # Secret은 Git에 두지 않는다 — Argo CD가 만들거나 지우지 못하게 막는다
+  # 네임스페이스 리소스는 차트가 쓰는 6종만 허용한다(교차 검토 G-01 — 목록이 없으면 전체 허용이라
+  # Git에 Role·RoleBinding·Pod를 넣어 Secret 차단·RBAC 분리를 우회할 수 있다). NetworkPolicy는 S4 egress 템플릿용
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: Service
+    - group: apps
+      kind: Deployment
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: monitoring.coreos.com
+      kind: ServiceMonitor
+  # Secret은 Git에 두지 않는다 — Argo CD가 만들거나 지우지 못하게 막는다(허용 목록에 없지만 명시적으로 한 번 더)
   namespaceResourceBlacklist:
     - group: ""
       kind: Secret
@@ -44,10 +59,21 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: patchstep
+  # patchstep-api의 replicas는 비교·동기화에서 뺀다(교차 검토 G-02).
+  # hpa.enabled=true면 템플릿이 spec.replicas를 생략하는데, client-side apply는 last-applied(replicas 2)와 비교해 필드를 지우고
+  # 그러면 기본값 1로 순간 축소된다(Kubernetes HPA 문서의 마이그레이션 주의). RespectIgnoreDifferences=true는 동기화 때
+  # 무시한 필드를 live 값으로 채워 적용하므로 HPA가 정한 replicas를 건드리지 않는다. 대가: Git의 replicas 변경은 반영되지 않는다.
+  ignoreDifferences:
+    - group: apps
+      kind: Deployment
+      name: patchstep-api
+      jsonPointers:
+        - /spec/replicas
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
     syncOptions:
       - CreateNamespace=false
+      - RespectIgnoreDifferences=true
   revisionHistoryLimit: 10

@@ -1,7 +1,7 @@
 # AIOps 진단용 읽기 전용 권한 — ServiceAccount/ai-reader (patchstep ns 한정)
 # 용도: S1·S4 진단 때 본인 PC의 claude -p가 쓰는 kubeconfig(~/.kube/ai-reader.config, 저장소 밖)의 주체.
 #   토큰은 NS=patchstep bash scripts/make-ai-reader-config.sh ai-reader 2h 로 2시간짜리만 발급한다(Secret 기반 장기 토큰 없음).
-# 허용: 진단에 필요한 객체 조회(get·list·watch)와 파드 로그(pods/log get — 원문은 scripts/masked-logs.sh가 마스킹해 전달)
+# 허용: 진단에 필요한 객체 조회(get·list·watch, HPA·파드 메트릭 포함)와 파드 로그(pods/log get — 원문은 scripts/masked-logs.sh가 마스킹해 전달)
 # 불허: Secret·ConfigMap 조회, exec·attach·port-forward, 모든 쓰기(create·update·patch·delete), 다른 네임스페이스·클러스터 범위
 # Argo CD 관리 경로(k8s/patchstep) 밖이라 동기화·prune 대상이 아니다. 적용: kubectl apply -f k8s/rbac/rbac-readonly.yaml
 apiVersion: v1
@@ -25,14 +25,26 @@ metadata:
     app.kubernetes.io/component: aiops-rbac
 rules:
   - apiGroups: [""]
-    resources: ["pods", "pods/log", "services", "endpoints", "events"]
+    resources: ["pods", "services", "endpoints", "events"]
     verbs: ["get", "list", "watch"]
+  # 로그 서브리소스는 get만 의미가 있다(교차 검토 G-03). RBAC 수준에서는 원문 로그 조회가 가능하므로
+  # AI 쪽 원문 차단은 aiops/.claude/settings.json(kubectl logs·--raw 등 deny)과 scripts/masked-logs.sh 마스킹에 의존한다
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
   - apiGroups: ["apps"]
     resources: ["deployments", "replicasets"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["policy"]
     resources: ["poddisruptionbudgets"]
     verbs: ["get", "list", "watch"]
+  # S2에서 HPA를 켠 뒤 S1·S4 진단 때 파드 수 변동·파드별 자원 사용을 본다(교차 검토 G-13: get hpa·top pods)
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods"]
+    verbs: ["get", "list"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]
     verbs: ["get", "list", "watch"]

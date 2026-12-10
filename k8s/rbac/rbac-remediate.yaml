@@ -1,7 +1,8 @@
 # 사람 운영자 조치용 권한 — ServiceAccount/sre-operator (patchstep ns 한정, AI에게 발급하지 않는다)
 # 읽기는 rbac-readonly.yaml의 Role/patchstep-readonly를 그대로 묶고, 조치 권한은 "파드 축출(eviction → 재생성)" 하나만 더한다.
-#   pods delete 대신 Eviction API를 쓰는 이유: PDB(patchstep-api-pdb minAvailable 1)를 지켜 마지막 정상 파드는 내보내지 못한다
-#   (trivy KSV-0048도 pods 쓰기 권한을 MEDIUM으로 차단). 사용 예: kubectl create --raw /api/v1/namespaces/patchstep/pods/<파드>/eviction
+#   pods delete 대신 Eviction API를 쓰는 이유: PDB(patchstep-api-pdb minAvailable 1)를 지켜 마지막 정상(Ready) API 파드는 내보내지 못한다
+#   (trivy KSV-0048도 pods 쓰기 권한을 MEDIUM으로 차단). PDB의 unhealthyPodEvictionPolicy: AlwaysAllow로 Unready 파드는 언제든 축출된다.
+#   주의(교차 검토 G-06): PDB 보호는 patchstep-api 한정이다. valkey는 1 replica·PDB 없음 → 축출하면 재생성까지 캐시가 끊긴다(API는 DB로 우회). 사용 예: kubectl create --raw /api/v1/namespaces/patchstep/pods/<파드>/eviction
 #   -f eviction.json  ({"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"<파드>","namespace":"patchstep"}})
 # 배포 변경(replicas·이미지 태그·설정)은 kubectl이 아니라 k8s/patchstep/values.yaml 커밋 → Argo CD 동기화로만 한다.
 #   Argo CD selfHeal이 켜져 있어 kubectl patch·scale·rollout restart는 곧바로 Git 상태로 되돌려진다 → Deployment 쓰기 권한을 주지 않는다.

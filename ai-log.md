@@ -207,3 +207,10 @@
 - 확인 방법: 출력 7줄 모두 "(server dry run)" — 객체 생성 없음. 이후 실제 적용은 글 승인 뒤 실행.
 - 판정: **틀림** (절차 위반, 클러스터 영향 없음)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 사용자에게 즉시 보고. 재발 방지: ask 목록 명령은 플래그(`--dry-run` 등)와 관계없이 글 승인 대상으로 보고, 검증 명령 묶음에 섞지 않고 따로 승인받는다.
+
+### [P3] Gemini 교차 검토 — Claude 단독 P3 산출물 (2026-12-10 23:05)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 009, 450초, 도구 33회·거부 0·`--out` 밖 변경 0, 웹 검색 사용) 검토 → Claude 확인·수정
+- AI 결과 요약: RBAC·Argo CD·SLO 규칙·증거를 읽고 지적 14건(`docs/reviews/P3-gemini-review.md`). Claude가 놓친 실제 결함을 여럿 적발했다 — ① S2에서 `hpa.enabled`를 켜면 템플릿이 `replicas`를 빼고 client-side apply가 last-applied(`replicas 2`)와 비교해 필드를 지워 **API 파드가 1개로 순간 축소**(G-02, 실측 last-applied 확인) ② AppProject가 Secret만 막아 Git으로 RoleBinding·Pod 추가 시 RBAC 분리 우회 가능(G-01) ③ PDB 기본 `IfHealthyBudget` 때문에 API 파드가 모두 Unready면 `sre-operator` eviction이 429(G-06) ④ S4 재배포용 `podAnnotations` 자리 없음(G-04) ⑤ 증거의 "초기 Secret 삭제" 과장 기록(G-05)·롤백 소요 "50초" 계산 오류(G-12, 실제 110초). Gemini 쪽 오류: cAdvisor 수집 주기를 30s로 가정한 지적(실측 10s, interface `eth0` 1개)과 ufw 마스킹으로 CIDR 접두사가 사라졌다는 지적(ufw는 /32를 접두사 없이 표시)은 사실과 달랐다.
+- 확인 방법: 지적마다 파일 대조 + 클러스터 읽기 전용 조회(Prometheus targets API 수집 주기, `count by (pod, interface)`, Deployment last-applied 주석, `can-i`), 사용자 터미널 Secret 확인 → 수정 뒤 promtool(6그룹)·helm lint·수정 전후 렌더링 비교·trivy rc=0
+- 판정: 채택 9·부분 채택 5·전체 기각 0 (Claude 산출물 **틀림** 다수 — 교차 검토로 P4 전에 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정 초안(사람 diff·적용 승인 대기). 재발 방지: Claude 단독 작성물(특히 GitOps·RBAC·정책)은 적용 전에 Gemini 교차 검토를 한 번 거친다. 증거의 "완료" 표기는 사용자 확인을 받은 항목만 쓴다.

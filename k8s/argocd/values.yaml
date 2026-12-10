@@ -1,6 +1,7 @@
 # Argo CD 차트 10.2.2(Argo CD v3.4.6) — Patchstep GitOps(풀 방식, 공개 GitHub 저장소, 배포 키 없음)
 # 설치: helm install argocd argo/argo-cd --version 10.2.2 -n argocd --create-namespace -f k8s/argocd/values.yaml
-# 배치: 도식 2-1대로 worker-1(role=core-ops). 설치 직전 워커 메모리 사용률 61%(85% 미만 → 일반 모드, U-03-5).
+# 배치: 도식 2-1대로 worker-1(role=core-ops). 설치 직전 worker-1 메모리 사용률 66%(21:23 KST 실측, 85% 미만 → 일반 모드, U-03-5).
+#       설치 직후 71%. 메모리 limits 합은 노드 용량을 넘는다(requests 기준 스케줄) → S2 부하 전에 worker-1 사용률을 다시 본다.
 #       85%를 넘으면 core 모드(UI·API 서버 없음)로 바꾼다.
 # 초기 admin 비밀번호(Secret/argocd-initial-admin-secret) 확인·변경은 사용자가 별도 터미널에서 한다(Claude 세션은 Secret 조회 거부).
 # Argo CD 자신은 Argo CD로 관리하지 않는다(클러스터 애드온 — Helm 값 파일로 재설치).
@@ -26,6 +27,9 @@ configs:
     # 로컬 admin만 쓴다. UI 터미널(exec)은 끈 상태 유지
     admin.enabled: true
     exec.enabled: false
+    # 추적 방식 고정(v3 기본값과 같음 — 교차 검토 G-08). label 방식이면 차트 라벨 app.kubernetes.io/instance: patchstep과
+    # 충돌하고, S4에서 커밋 전에 kubectl apply한 NetworkPolicy가 추적 대상으로 오인될 수 있다
+    application.resourceTrackingMethod: annotation
 
 # 1 replica · 작은 요청값. limits는 실측 뒤 조정한다(설치 뒤 kubectl top으로 확인).
 controller:

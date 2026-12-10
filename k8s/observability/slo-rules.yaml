@@ -56,9 +56,10 @@ spec:
             histogram_quantile(0.95,
               sum by (le) (rate(patchstep_http_request_duration_seconds_bucket{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+"}[5m])))
         # Valkey L2 히트율(hit / (hit + miss)). VALKEY_BYPASS=true(S2 개선 전)이면 bypass만 늘어 값이 없다.
+        # 전부 miss(콜드 스타트)면 hit 시계열이 없으므로 분자를 vector(0)으로 채워 0을 낸다(교차 검토 G-10)
         - record: sre:valkey_hit:ratio_rate5m
           expr: |
-            sum(rate(patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result="hit"}[5m]))
+            (sum(rate(patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result="hit"}[5m])) or vector(0))
             /
             sum(rate(patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result=~"hit|miss"}[5m]))
         # 파드별 송신 바이트/초(cAdvisor, kubelet 수집 주기 10s). S4 송신 급증 대시보드·리포트용
@@ -82,16 +83,18 @@ spec:
             description: "15분 에러율 {{ $value | humanizePercentage }}. 15분·5분 창 모두 번레이트 14.4배(에러율 7.2%)를 넘었다. 요청이 없으면 울리지 않는다."
 
         # S1 MariaDB VM 소실(U-05-3). edge/db VM node-exporter는 scripts/sync-endpoints.sh 단계 5의 Endpoints로 수집한다.
-        # 감지 예상: VM 삭제 → 다음 수집 실패(≤ 30s) → for 30s → 평가(≤ 15s) → Alertmanager group_wait 10s ≈ 1.5분
+        # 감지 예상: VM 삭제 → 다음 수집(≤ 30s) + 연결 실패까지 scrape_timeout(≤ 10s) → for 30s → 평가(≤ 15s)
+        #   → Alertmanager group_wait 10s ≈ 1.6분
+        # absent: 수집 대상 자체가 사라져(Endpoints·ServiceMonitor 이상) up 시계열이 없어도 울린다(교차 검토 G-14)
         - alert: PatchstepMariaDBHostDown
-          expr: up{job="db-mariadb-node"} == 0
+          expr: up{job="db-mariadb-node"} == 0 or absent(up{job="db-mariadb-node"})
           for: 30s
           labels:
             severity: page
             scenario: S1
           annotations:
             summary: "db-mariadb VM node-exporter 수집 실패(호스트 소실 의심)"
-            description: "{{ $labels.instance }} up == 0이 30초 넘게 이어졌다. 런북: 백업 확인 → terraform plan/apply → restore.sh → sync-endpoints.sh."
+            description: "{{ with $labels.instance }}{{ . }} up == 0이{{ else }}db-mariadb-node 수집 대상 없음(absent)이{{ end }} 30초 넘게 이어졌다. 런북: 백업 확인 → terraform plan/apply → restore.sh → sync-endpoints.sh."
 
         # S4 비정상 외부 송신. 임계 1 MiB/s(파드별, 1분 평균):
         #   - 평상시 실측 0.1~1.0 KB/s/파드(2026-12-10 20:30 KST, 부하 없음)
