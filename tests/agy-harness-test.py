@@ -124,6 +124,18 @@ def main() -> int:
         rec("guard write allow", "README.md (active --out)", "allow", d["decision"])
         d = hook("write_to_file", {"TargetFile": "docs/REPORT.md", "CodeContent": "x"})
         rec("guard write deny", "docs/REPORT.md (--out 목록 밖)", "deny", d["decision"], d.get("reason", "")[:70])
+        # P1 실호출 결함 회귀 시험: edit_file의 `Target`은 바꿀 원문(텍스트)이다
+        d = hook("edit_file", {"Path": "README.md", "Target": "## 상태", "Replacement": "## 상태 (P1)"})
+        rec("guard write allow", "edit_file README.md (Target=원문)", "allow", d["decision"], d.get("reason", "")[:70])
+        d = hook("edit_file", {"Path": "README.md", "Target": "docs/REPORT.md", "Replacement": "x"})
+        rec("guard write allow", "edit_file README.md (Target이 경로처럼 보이는 원문)", "allow", d["decision"],
+            d.get("reason", "")[:70])
+        d = hook("edit_file", {"Path": "docs/REPORT.md", "Target": "a", "Replacement": "b"})
+        rec("guard write deny", "edit_file docs/REPORT.md (--out 목록 밖)", "deny", d["decision"], d.get("reason", "")[:70])
+        d = hook("move_file", {"Source": "README.md", "Target": ".git/hooks/pre-commit"})
+        rec("guard write deny", "move_file Target=.git/hooks/pre-commit", "deny", d["decision"], d.get("reason", "")[:70])
+        d = hook("move_file", {"Source": "README.md", "Target": ".git/hooks/pre-commit", "Replacement": "x"})
+        rec("guard write deny", "move_file + 가짜 Replacement 키", "deny", d["decision"], d.get("reason", "")[:70])
     finally:
         active_f.unlink(missing_ok=True)
         log_f.unlink(missing_ok=True)

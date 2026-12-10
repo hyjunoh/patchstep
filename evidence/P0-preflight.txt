@@ -263,3 +263,70 @@ $ python scripts/agy-draft.py --out README.md --timeout 10 --prompt "README.md �
     캡처 evidence/P0-storage-menu.png (239x165 PNG, sha256 1932db5fd4774f951b1f38b93a55d16a3a28698064e9e5ea01f3fee24c9bec46)
   · Buckets > Add Bucket 생성 창의 Object Storage 드롭다운: 비어 있음(사용자 확인, 생성하지 않고 Cancel) → 연결된 오브젝트 스토리지 풀 없음
   · 판정: S3 미제공(사용 불가) → [미확인] 7 대안대로 본인 PC ~/dr-backup 오프사이트 사본 유지(결정 ⑤와 동일, 설계 영향 없음)
+
+## 13. P1 미확인 항목 실증 (D-01 P1분) — 기록 2026-12-10T07:48:58Z (UTC), IP 뒤 두 옥텟 x.x 마스킹
+# 클러스터: k8s-patchstep (control 1 + worker 1, v1.32.5, Ready), KUBECONFIG=~/.kube/patchstep.config(Claude 미열람)
+
+### 13-0. VPN 출발지 SNAT (apply 1차 실패 원인, evidence/P1-iac-gates.txt 2-8·2-9)
+- 본인 PC VPN 어댑터 10.8.0.x ↔ 컨트롤 노드가 본 SSH_CLIENT = {{VPN_NAT_IP}}(공유망 10.0.0.0/16 안 단일 주소)
+- 판정: VPN 서버가 클라이언트를 SNAT → VM ufw 허용 출발지는 10.8.0.0/24가 아니라 {{VPN_NAT_IP}}/32 (admin_cidrs·http_allowed_cidrs 반영 완료)
+
+### 13-1. StorageClass
+$ kubectl get sc
+No resources found   (rc=0)
+- 판정: 기본 StorageClass 없음 → 설계대로 무영향(원장 DB는 VM, 클러스터 안 Valkey·관측 스택은 emptyDir — EXECUTION_PROMPT [미확인] 10)
+
+### 13-2. Calico 임시 egress default-deny 1회 시험 (U-05-2)
+$ kubectl create namespace patchstep ; kubectl run calico-probe -n patchstep --image=busybox:1.37 --restart=Never -- sleep 900
+  pod/calico-probe Running on k8s-patchstep-node-… (워커)
+기준선(정책 없음):
+  DNS deb.debian.org -> RESOLVED
+  external <외부 CDN IP 마스킹>:80 -> CONNECTED
+  db-mariadb 10.0.x.x:3306 -> CONNECTED   (DB ufw 3306 ← 워커 IP 허용, 파드 출발지는 워커 노드 IP로 SNAT)
+$ kubectl apply NetworkPolicy/tmp-default-deny-egress (podSelector: {}, policyTypes: [Egress])
+정책 적용 후:
+  DNS deb.debian.org -> FAILED
+  external <외부 CDN IP 마스킹>:80 -> BLOCKED/timeout (rc=1)
+  db-mariadb 10.0.x.x:3306 -> BLOCKED/timeout (rc=1)
+즉시 제거:
+$ kubectl delete networkpolicy -n patchstep tmp-default-deny-egress ; kubectl delete pod -n patchstep calico-probe ; kubectl delete namespace patchstep
+$ kubectl get networkpolicy -A  → No resources found / kubectl get ns → patchstep 없음
+- 판정: Calico가 NetworkPolicy egress를 실제로 집행함(외부·DB·DNS 모두 차단) → S4 본 정책 2종(default-deny + egress-allow) 설계 유효. 시험 자원 잔존 0
+
+### 13-3. 클라우드 → 본인 PC(VPN) TCP 19999 역방향 도달성
+$ python 임시 리스너 10.8.0.x:19999 (90초) — PC 자체 시험 CONNECTED(리스너 정상)
+$ ssh ubuntu@<EDGE_IP> 'nc -vz -w 5 10.8.0.x 19999'
+  nc: connect to 10.8.x.x port 19999 (tcp) timed out   rc=1
+  ip route get 10.8.0.x → via 10.0.x.x(공유망 기본 게이트웨이) dev ens3
+$ kubectl run vpn-probe -n default --image=busybox:1.37 --rm -- nc -z -w 5 10.8.0.x 19999
+  pod -> BLOCKED/timeout (rc=1)
+리스너 기록: 외부 출발 연결 0건(ACCEPTED 1건은 PC 자체 시험)
+- 판정: 미도달. 원인은 공유망 게이트웨이가 VPN 클라이언트 대역으로 돌려보내지 않거나 PC Windows 방화벽의 VPN 어댑터 인바운드 차단(둘 중 어느 쪽인지 미구분 — 결과 동일)
+- 확정: S4 모의 수신 대상 = mock-sink 네임스페이스 파드(19999). DB VM ufw·Terraform 변경이 필요 없고 egress 차단 시험이 파드 경로 그대로 재현됨. 대안(보류): db-mariadb:19999
+  AIOps 웹훅(클라우드→PC) 불가 → AIOps 호출은 수동 트리거 방식 고정(PLAN 776줄)
+
+### 13-4. edge-nginx 설정 반영 단일 경로 1회 확인 (U-05-1)
+$ terraform -chdir=terraform plan -var upstream_max_fails=4 -out="$HOME/.cache/patchstep-plan/tfplan"   (일회성 시험 변수)
+rc=0 — Plan: 1 to add, 0 to change, 1 to destroy.
+  -/+ module.edge_nginx.terraform_data.edge_config_apply must be replaced (upstream_max_fails 3 -> 4, config_sha256 b74463ab… -> f3c054bb…)
+  cloudstack_instance 변경: 0건 (jq resource_changes: edge_config_apply delete,create 1건만)
+$ conftest test plan-clean.json -p terraform/policies → 9/9 passed
+$ terraform -chdir=terraform apply "$HOME/.cache/patchstep-plan/tfplan"   (사람 승인, 2026-12-10T07:51:12Z)
+rc=0 — Apply complete! Resources: 1 added, 0 changed, 1 destroyed. 전체 4.3초(edge_config_apply Creation complete after 4s)
+전후 대조 (ssh ubuntu@<EDGE_IP>, 최소 sudoers 명령만 사용):
+  항목                    전                                   후                                   판정
+  boot_id                 306b329a-c036-4d58-8a37-d48fccc5b662 306b329a-c036-4d58-8a37-d48fccc5b662 동일(재부팅 없음)
+  uptime -s               2026-12-10 07:42:52 (up 6 min)       2026-12-10 07:42:52 (up 8 min)       연속
+  EDGE_IP sha256[:16]     dc6d0d0a95f4c3e1                     dc6d0d0a95f4c3e1                     불변
+  nginx -T upstream       server 10.0.x.x:30080 max_fails=3    server 10.0.x.x:30080 max_fails=4    반영
+  nginx -T sha256         2a0ac0be…                            1a104a94…                            변경
+  ufw status verbose      22·80 ← {{VPN_NAT_IP}}, 9100 ← 워커   동일(sync 워커 규칙 유지)             반영·유지
+  /nginx-health           ok                                   200                                  정상
+  소요 시간               —                                    4.3초                                ≤ 30초 충족
+복원 (사람 승인, 2026-12-10T07:52:14Z):
+$ terraform -chdir=terraform plan → Plan: 1 to add, 0 to change, 1 to destroy (upstream_max_fails 4 -> 3, edge_config_apply만)
+$ terraform -chdir=terraform apply → rc=0, 8.6초 (Creation complete after 8s)
+  boot_id 306b329a-… 동일 / max_fails=3 fail_timeout=30s / nginx -T sha256 2a0ac0be…(시험 전과 동일 = 같은 입력 → 같은 렌더링) / /nginx-health 200
+$ terraform -chdir=terraform plan -detailed-exitcode → 0 (No changes, 코드·실제 상태 일치)
+$ rm -rf "$HOME/.cache/patchstep-plan"
+- 판정(U-05-1): 시나리오 변수 변경은 VM 재생성·재부팅 없이 terraform_data.edge_config_apply 단일 경로로만 반영됨(4.3초/8.6초, ≤ 30초)

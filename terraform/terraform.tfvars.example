@@ -1,0 +1,19 @@
+# 로컬 전용 terraform.tfvars 작성 예시 (실제 terraform.tfvars는 .gitignore 대상이며 커밋 금지)
+
+api_key           = "****"
+secret_key        = "****"
+shared_network_id = "<콘솔 Networks에서 확인한 Shared Network ID>"
+
+ssh_public_key_path  = "~/.ssh/id_ed25519.pub"
+ssh_private_key_path = "~/.ssh/id_ed25519"
+
+# VPN 관리자 및 HTTP 허용 대역 (전체 개방 CIDR 금지)
+# VPN 클라이언트 대역(10.8.0.0/24)은 VPN 서버에서 SNAT되어 VM에는 VPN 서버의 공유망 주소로 도착한다.
+# 컨트롤 노드에서 `ssh cloud@<컨트롤 노드 IP> 'echo $SSH_CLIENT'`의 첫 값을 /32로 적는다(P1 실측).
+admin_cidrs        = ["{{VPN_NAT_IP}}/32"]
+http_allowed_cidrs = ["{{VPN_NAT_IP}}/32"]
+
+# 주의: worker_size는 이 파일에 적지 말고 variables.tf의 default로만 관리한다 (S1에서 1 -> 2 .tf 커밋).
+# MariaDB 앱 계정 비밀번호: 실제 terraform.tfvars에만 사용자가 직접 입력한다(AI 대화·명령줄 평문·커밋 금지).
+# 허용 문자: 영숫자와 _.@%+=- 16~64자
+db_app_password = "****"

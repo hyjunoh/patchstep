@@ -1,0 +1,260 @@
+{
+  "format_version": "1.2",
+  "terraform_version": "1.17.0",
+  "planned_values": {
+    "root_module": {
+      "child_modules": [
+        {
+          "address": "module.cks",
+          "resources": [
+            {
+              "address": "module.cks.cloudstack_kubernetes_cluster.patchstep_cks",
+              "mode": "managed",
+              "type": "cloudstack_kubernetes_cluster",
+              "name": "patchstep_cks",
+              "provider_name": "registry.terraform.io/cloudstack/cloudstack",
+              "values": {
+                "control_nodes_size": 1,
+                "description": "Patchstep CKS (Terraform)",
+                "keypair": "k8s-patchstep-key",
+                "kubernetes_version": "Kubernetes_1.32.5_with_Calico",
+                "name": "k8s-patchstep",
+                "noderootdisksize": 20,
+                "service_offering": "Medium",
+                "size": 1,
+                "zone": "DKU"
+              }
+            }
+          ]
+        },
+        {
+          "address": "module.edge_nginx",
+          "resources": [
+            {
+              "address": "module.edge_nginx.cloudstack_instance.vm",
+              "mode": "managed",
+              "type": "cloudstack_instance",
+              "name": "vm",
+              "provider_name": "registry.terraform.io/cloudstack/cloudstack",
+              "values": {
+                "display_name": "edge-nginx-patchstep",
+                "expunge": true,
+                "keypair": "k8s-patchstep-key",
+                "name": "edge-nginx-patchstep",
+                "root_disk_size": 20,
+                "service_offering": "Small",
+                "zone": "DKU"
+              }
+            },
+            {
+              "address": "module.edge_nginx.terraform_data.edge_config_apply",
+              "mode": "managed",
+              "type": "terraform_data",
+              "name": "edge_config_apply",
+              "provider_name": "terraform.io/builtin/terraform",
+              "values": {
+                "input": {
+                  "allowed_http_cidrs": [
+                    "10.8.0.0/24"
+                  ],
+                  "allowed_ssh_cidrs": [
+                    "10.8.0.0/24"
+                  ],
+                  "cache_enabled": false,
+                  "egress_lockdown": false,
+                  "security_patch_enabled": false,
+                  "stale_enabled": false,
+                  "upstream_fail_timeout": "30s",
+                  "upstream_max_fails": 3
+                }
+              }
+            }
+          ]
+        },
+        {
+          "address": "module.db_mariadb",
+          "resources": [
+            {
+              "address": "module.db_mariadb.cloudstack_instance.vm",
+              "mode": "managed",
+              "type": "cloudstack_instance",
+              "name": "vm",
+              "provider_name": "registry.terraform.io/cloudstack/cloudstack",
+              "values": {
+                "display_name": "db-mariadb-patchstep",
+                "expunge": true,
+                "keypair": "k8s-patchstep-key",
+                "name": "db-mariadb-patchstep",
+                "root_disk_size": 20,
+                "service_offering": "Small",
+                "zone": "DKU"
+              }
+            },
+            {
+              "address": "module.db_mariadb.terraform_data.db_firewall_policy",
+              "mode": "managed",
+              "type": "terraform_data",
+              "name": "db_firewall_policy",
+              "provider_name": "terraform.io/builtin/terraform",
+              "values": {
+                "input": {
+                  "allowed_db_cidrs": [],
+                  "allowed_ssh_cidrs": [
+                    "10.8.0.0/24"
+                  ],
+                  "instance_name": "db-mariadb-patchstep"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resource_changes": [
+    {
+      "address": "module.cks.cloudstack_kubernetes_cluster.patchstep_cks",
+      "module_address": "module.cks",
+      "mode": "managed",
+      "type": "cloudstack_kubernetes_cluster",
+      "name": "patchstep_cks",
+      "provider_name": "registry.terraform.io/cloudstack/cloudstack",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "control_nodes_size": 1,
+          "description": "Patchstep CKS (Terraform)",
+          "keypair": "k8s-patchstep-key",
+          "kubernetes_version": "Kubernetes_1.32.5_with_Calico",
+          "name": "k8s-patchstep",
+          "noderootdisksize": 20,
+          "service_offering": "Medium",
+          "size": 1,
+          "zone": "DKU"
+        },
+        "after_unknown": {
+          "id": true,
+          "state": true
+        }
+      }
+    },
+    {
+      "address": "module.edge_nginx.cloudstack_instance.vm",
+      "module_address": "module.edge_nginx",
+      "mode": "managed",
+      "type": "cloudstack_instance",
+      "name": "vm",
+      "provider_name": "registry.terraform.io/cloudstack/cloudstack",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "display_name": "edge-nginx-patchstep",
+          "expunge": true,
+          "keypair": "k8s-patchstep-key",
+          "name": "edge-nginx-patchstep",
+          "root_disk_size": 20,
+          "service_offering": "Small",
+          "zone": "DKU"
+        },
+        "after_unknown": {
+          "id": true,
+          "ip_address": true
+        }
+      }
+    },
+    {
+      "address": "module.edge_nginx.terraform_data.edge_config_apply",
+      "module_address": "module.edge_nginx",
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "edge_config_apply",
+      "provider_name": "terraform.io/builtin/terraform",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "input": {
+            "allowed_http_cidrs": [
+              "10.8.0.0/24"
+            ],
+            "allowed_ssh_cidrs": [
+              "10.8.0.0/24"
+            ],
+            "cache_enabled": false,
+            "egress_lockdown": false,
+            "security_patch_enabled": false,
+            "stale_enabled": false,
+            "upstream_fail_timeout": "30s",
+            "upstream_max_fails": 3
+          }
+        },
+        "after_unknown": {
+          "id": true,
+          "output": true
+        }
+      }
+    },
+    {
+      "address": "module.db_mariadb.cloudstack_instance.vm",
+      "module_address": "module.db_mariadb",
+      "mode": "managed",
+      "type": "cloudstack_instance",
+      "name": "vm",
+      "provider_name": "registry.terraform.io/cloudstack/cloudstack",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "display_name": "db-mariadb-patchstep",
+          "expunge": true,
+          "keypair": "k8s-patchstep-key",
+          "name": "db-mariadb-patchstep",
+          "root_disk_size": 20,
+          "service_offering": "Small",
+          "zone": "DKU"
+        },
+        "after_unknown": {
+          "id": true,
+          "ip_address": true
+        }
+      }
+    },
+    {
+      "address": "module.db_mariadb.terraform_data.db_firewall_policy",
+      "module_address": "module.db_mariadb",
+      "mode": "managed",
+      "type": "terraform_data",
+      "name": "db_firewall_policy",
+      "provider_name": "terraform.io/builtin/terraform",
+      "change": {
+        "actions": [
+          "create"
+        ],
+        "before": null,
+        "after": {
+          "input": {
+            "allowed_db_cidrs": [],
+            "allowed_ssh_cidrs": [
+              "10.8.0.0/24"
+            ],
+            "instance_name": "db-mariadb-patchstep"
+          }
+        },
+        "after_unknown": {
+          "id": true,
+          "output": true
+        }
+      }
+    }
+  ]
+}

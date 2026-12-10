@@ -1,0 +1,202 @@
+# P1-iac-gates — D-03 증거 (Terraform·Conftest·스크립트 게이트)
+# 기록: 2026-12-10T06:57:59Z (UTC) / 실제 IP·비밀 값 없음
+
+## 1. 사람 git diff 확인 전 — 초안 미실행 정적 검사
+# 대상: Gemini 호출 003(Terraform 18파일)·004(Rego·fixture·sync-endpoints.sh) 초안 + Claude 수정(A~E)
+# 도구: Terraform v1.17.1, aquasec/trivy:0.76.1, gitleaks 8.30.1, shellcheck 0.12.0, conftest 0.71.1
+## 1. terraform fmt -check -recursive
+$ terraform fmt -check -recursive -diff terraform/
+rc=0
+## 2. trivy config (aquasec/trivy:0.76.1, 읽기 전용 마운트)
+$ docker run --rm -v <repo>/terraform:/src:ro aquasec/trivy:0.76.1 config --exit-code 1 /src
+# (정정 2026-12-10: 처음 기록한 표시 문자열에는 --severity CRITICAL,HIGH,MEDIUM,LOW가 있었으나 실제 실행 명령에는 없었다 — 심각도 필터 없음 = 전 등급 검사)
+2026-12-10T06:58:01Z	WARN	[terraform parser] Variable values were not found in the environment or variable files. Evaluating may not work correctly.	module="root" variables="api_key, db_app_password, secret_key, shared_network_id"
+Report Summary
+Legend:
+- '-': Not scanned
+- '0': Clean (no security findings detected)
+rc=0
+## 3. gitleaks (작업 트리, 이력 제외)
+$ gitleaks detect --no-git --redact -s .
+3:58PM INF scanned ~721367 bytes (721.37 KB) in 96.6ms
+3:58PM INF no leaks found
+rc=0
+## 4. shellcheck
+$ shellcheck scripts/*.sh
+rc=0
+## 5. conftest verify (Rego 단위 시험, 정적 입력)
+$ conftest verify -p terraform/policies
+11 tests, 11 passed, 0 warnings, 0 failures, 0 exceptions, 0 skipped
+rc=0
+## 6. conftest test — 합성 정상 fixture 통과
+$ conftest test -p terraform/policies terraform/policies/fixtures/sample-pass.json
+9 tests, 9 passed, 0 warnings, 0 failures, 0 exceptions
+rc=0
+## 7. conftest test — 합성 위반 fixture 차단(각각 실패해야 정상)
+$ for f in sample-fail-*.json; do conftest test ...; done
+--- terraform/policies/fixtures/sample-fail-hygiene.json (rc=1)
+FAIL - terraform/policies/fixtures/sample-fail-hygiene.json - main - [deny_missing_hygiene] module.db_mariadb.cloudstack_instance.vm: VM 이름 "mariadb-test"은(는) edge-nginx- 또는 db-mariadb-로 시작해야 함
+FAIL - terraform/policies/fixtures/sample-fail-hygiene.json - main - [deny_missing_hygiene] module.edge_nginx.cloudstack_instance.vm: expunge는 반드시 true여야 함 (현재: false)
+9 tests, 7 passed, 0 warnings, 2 failures, 0 exceptions
+--- terraform/policies/fixtures/sample-fail-offering.json (rc=1)
+FAIL - terraform/policies/fixtures/sample-fail-offering.json - main - [deny_over_quota] module.db_mariadb.cloudstack_instance.vm: 허용되지 않은 VM 오퍼링 "Large" (Small, Medium만 허용)
+9 tests, 8 passed, 0 warnings, 1 failure, 0 exceptions
+--- terraform/policies/fixtures/sample-fail-open-cidr.json (rc=1)
+FAIL - terraform/policies/fixtures/sample-fail-open-cidr.json - main - [deny_open_cidr] module.edge_nginx.terraform_data.edge_config_apply (allowed_ssh_cidrs): 전체 개방 CIDR "0.0.0.0/0" 사용 금지
+9 tests, 8 passed, 0 warnings, 1 failure, 0 exceptions
+--- terraform/policies/fixtures/sample-fail-quota.json (rc=1)
+FAIL - terraform/policies/fixtures/sample-fail-quota.json - main - [deny_over_quota] module.cks.cloudstack_kubernetes_cluster.patchstep_cks: CKS 워커 수 size=3가 상한(2)을 초과함
+FAIL - terraform/policies/fixtures/sample-fail-quota.json - main - [deny_over_quota] 총 자원 합계가 계정 한도(8 vCPU / 16 GiB / 8 인스턴스)를 초과함: 10 vCPU, 20 GiB, 6 인스턴스
+9 tests, 7 passed, 0 warnings, 2 failures, 0 exceptions
+위반 fixture 차단: 4 / 4
+정적 검사 종합 rc=0
+
+## 1-b. cloud-init 템플릿 정적 렌더링(더미 값) — YAML 파싱·내장 root 스크립트 검사
+PASS | edge-nginx YAML 파싱 (최상위 키: ssh_pwauth, disable_root, ssh_authorized_keys, users, package_update, packages, write_files, runcmd)
+PASS | db-mariadb YAML 파싱 (최상위 키: ssh_pwauth, disable_root, ssh_authorized_keys, users, package_update, packages, write_files, runcmd)
+      스크립트 추출: patchstep-edge-apply (265줄)
+      스크립트 추출: patchstep-edge-collect (27줄)
+      스크립트 추출: patchstep-db-sync (83줄)
+      스크립트 추출: patchstep-db-backup (25줄)
+      스크립트 추출: patchstep-db-restore (47줄)
+patchstep-db-backup.sh: bash -n rc=0, shellcheck rc=0
+patchstep-db-restore.sh: bash -n rc=0, shellcheck rc=0
+patchstep-db-sync.sh: bash -n rc=0, shellcheck rc=0
+patchstep-edge-apply.sh: bash -n rc=0, shellcheck rc=0
+patchstep-edge-collect.sh: bash -n rc=0, shellcheck rc=0
+
+## 1-c. 해석
+- trivy config 0건: Trivy 0.76.1에는 CloudStack provider 전용 검사가 없어 HCL 일반 검사만 적용됨 → 계정 한도·개방 CIDR·위생 규칙은 Conftest 자체 Rego 3규칙이 보상 통제
+- fmt: Gemini 초안 1건 정렬 불일치(edge-nginx/main.tf "patchstep.env" =) 적발 → terraform fmt 적용 후 rc=0
+- 줄 끝: Claude가 Windows Python write_text로 고친 11개 파일이 CRLF로 저장된 것을 git 경고로 적발 → LF 변환 후 검사 8(작업 사본 텍스트 파일 CR 포함 0건) rc=0. cloud-init 템플릿이 CRLF였다면 VM의 root 스크립트가 `\r`로 실행 실패했을 것(YAML 파서가 줄 끝을 정규화해 1-b 렌더링 검사는 이를 못 잡음).
+
+## 2. 사람 git diff 확인·terraform.tfvars 작성(사용자) 뒤 — 실행 게이트
+# 기록: 2026-12-10T07:25:21Z (UTC) / terraform.tfvars는 Claude가 열지 않음(사용자 별도 에디터 작성, .gitignore 대상)
+
+## 2-1. terraform init
+$ terraform -chdir=terraform init -input=false -no-color
+- Installed cloudstack/cloudstack v0.5.0 (self-signed, key ID 484248210EE3D884)
+- Terraform has created a lock file .terraform.lock.hcl (version = "0.5.0", constraints = "~> 0.5.0")
+- Terraform has been successfully initialized!
+
+## 2-2. terraform validate
+$ terraform -chdir=terraform validate -no-color
+Success! The configuration is valid.
+rc=0
+
+## 2-3. tflint (TFLint 0.66.0, ruleset.terraform 0.17.0-bundled, terraform/.tflint.hcl)
+$ tflint --chdir=terraform --recursive --format=compact
+(1차) 3 issue(s) found — rc=2
+  terraform/modules/db-mariadb/main.tf:2:1: Warning - terraform "required_version" attribute is required (terraform_required_version)
+  terraform/modules/cks/main.tf:2:1: Warning - (같은 규칙)
+  terraform/modules/edge-nginx/main.tf:2:1: Warning - (같은 규칙)
+조치: 세 모듈 terraform 블록에 required_version = ">= 1.17.0, < 2.0.0"(루트와 동일) 추가(Gemini 초안 누락, Claude 수정)
+(2차) rc=0, 0 issue — validate rc=0, fmt -check rc=0
+
+## 2-4. 정적 검사 묶음 재실행(모듈 수정 뒤)
+# 변경: trivy·gitleaks 입력을 "git ls-files -c -o --exclude-standard" 사본으로 바꿈
+#       (작업 폴더에 terraform.tfvars·.terraform/가 생겨 직접 스캔하면 비밀 파일을 읽게 되므로)
+# 사본 후보에 비밀 패턴 파일(*.tfvars, *.tfstate*, .terraform/, tfplan*, *kubeconfig*, .env, *.pem, *.key, id_*) 0건 확인
+1 fmt rc=0 / 2 trivy config rc=0(0건) / 3 gitleaks(사본) no leaks found / 4 shellcheck rc=0
+5 conftest verify rc=0 / 6 sample-pass rc=0 / 7 위반 fixture 차단 4/4 / 8 CR 포함 파일 없음
+정적 검사 종합 rc=0
+$ gitleaks detect --log-opts="--all" --redact
+3 commits scanned. no leaks found (rc=0)
+
+## 2-5. terraform plan (VPN 연결, plan 파일은 저장소 밖)
+$ terraform -chdir=terraform plan -input=false -no-color -out="$HOME/.cache/patchstep-plan/tfplan"
+rc=0 — Plan: 6 to add, 0 to change, 0 to destroy.
+# 아래는 마스킹 요약(UUID→<UUID>, 공개키→<PUBKEY>, IP 뒤 두 옥텟→x.x)
+  + module.cks.cloudstack_ssh_keypair.patchstep            name=k8s-patchstep-key, public_key=ssh-ed25519 <PUBKEY>
+  + module.cks.cloudstack_kubernetes_cluster.patchstep_cks name=k8s-patchstep, Kubernetes_1.32.5_with_Calico,
+                                                           service_offering=Medium, size=1, control_nodes_size=1,
+                                                           noderootdisksize=20, keypair=k8s-patchstep-key, zone=DKU
+  + module.edge_nginx.cloudstack_instance.vm              name=edge-nginx-patchstep, Small, root_disk_size=20, expunge=true
+  + module.edge_nginx.terraform_data.edge_config_apply    allowed_ssh/http_cidrs=["10.8.x.x/24"], cache/stale/egress/security=false,
+                                                           upstream_max_fails=3, upstream_fail_timeout="30s",
+                                                           triggers_replace=[config_sha256 3bfc5587…, (instance id, known after apply)]
+  + module.db_mariadb.cloudstack_instance.vm              name=db-mariadb-patchstep, Small, root_disk_size=20, expunge=true,
+                                                           user_data=(sensitive value)  ← db_app_password 민감 전파 확인
+  + module.db_mariadb.terraform_data.db_firewall_policy   allowed_ssh_cidrs=["10.8.x.x/24"], allowed_db_cidrs=[]
+계정 합계(계획): CKS Medium×2(control 1 + worker 1) = 4 vCPU/8 GiB + Small×2 = 2 vCPU/4 GiB → 6 vCPU/12 GiB (한도 8/16 이내)
+
+## 2-6. Conftest — 실제 plan JSON
+# plan-clean.json = terraform show -json tfplan | jq 'del(.variables,.prior_state,.configuration)
+#                   | walk(del(.user_data,.api_key,.secret_key,.db_app_password,.password,.private_key,.public_key))'
+# 정리본에 남은 비밀 관련 문자열: checks 절의 변수 검증 이름 "var.db_app_password" 3건(값 없음)
+$ conftest test "$HOME/.cache/patchstep-plan/plan-clean.json" -p terraform/policies
+9 tests, 9 passed, 0 warnings, 0 failures, 0 exceptions
+rc=0
+
+## 2-7. 해석
+- 실제 plan에서도 개방 CIDR 0건·오퍼링/노드 수/합계 한도 이내·expunge/이름 위생 통과 → apply 승인 요청 가능 상태
+- plan 파일·원문 출력·정리본은 $HOME/.cache/patchstep-plan/에만 두고 apply 뒤 삭제한다
+  (Windows NTFS라 chmod 700은 권한 비트에 반영되지 않음 — 사용자 프로필 폴더 ACL로 보호)
+
+## 2-8. terraform apply 1차 — 부분 실패(사람 승인, 2026-12-10T07:29:00Z ~ 2026-12-10T07:35:42Z UTC)
+$ terraform -chdir=terraform apply -input=false -no-color "$HOME/.cache/patchstep-plan/tfplan"
+rc=1 (마스킹 요약)
+  module.cks.cloudstack_ssh_keypair.patchstep              Creation complete after 0s
+  module.db_mariadb.cloudstack_instance.vm                 Creation complete after 22s
+  module.db_mariadb.terraform_data.db_firewall_policy      Creation complete after 0s
+  module.edge_nginx.cloudstack_instance.vm                 Creation complete after 46s
+  module.edge_nginx.terraform_data.edge_config_apply       remote-exec: Connecting ×3 → Connected!  (cloud-init status --wait, test -x 통과)
+                                                           file provisioner: Error — timeout - last error: dial tcp 10.0.x.x:22: i/o timeout
+  module.cks.cloudstack_kubernetes_cluster.patchstep_cks   Creation complete after 3m1s
+→ 6개 중 5개 생성, edge_config_apply는 실패(Terraform이 tainted로 기록)
+
+## 2-9. 원인 진단 — VPN SNAT (P1 사전 "미확인 위험" 실현)
+# 기록: 2026-12-10T07:38:09Z (UTC)
+- 첫 SSH 연결은 cloud-init이 ufw를 켜기 전에 성립, cloud-init 종료(runcmd: ufw allow 22 from admin_cidrs → ufw enable) 뒤 새 연결(file provisioner)이 차단됨
+$ ssh cloud@{{CONTROL_NODE_IP}} 'echo $SSH_CLIENT'      # 컨트롤 노드에는 ufw 없음
+SSH_CLIENT seen by control node: {{VPN_NAT_IP}} <port> 22    (공유망 10.0.0.0/16 안의 단일 주소)
+$ ipconfig (본인 PC VPN 어댑터)
+IPv4 주소: 10.8.0.x                                       (VPN 클라이언트 대역)
+→ VPN 서버가 클라이언트 주소(10.8.0.0/24)를 자기 공유망 주소로 SNAT한다. VM ufw의 "22·80 from 10.8.0.0/24"는 어떤 VPN 트래픽과도 맞지 않음
+$ bash /dev/tcp 연결 시험(6초)
+edge 10.0.x.x:22 -> timeout   edge 10.0.x.x:80 -> timeout   db 10.0.x.x:22 -> timeout   control(ufw 없음) 10.0.x.x:22 -> open
+조치:
+1) variables.tf admin_cidrs·http_allowed_cidrs의 잘못된 기본값 ["10.8.0.0/24"] 삭제(필수 변수화) + 설명에 SNAT·확인 방법 명시, tfvars.example을 "{{VPN_NAT_IP}}/32"로 변경
+   → fmt -check rc=0, validate rc=0, tflint rc=0
+2) 사용자가 로컬 terraform.tfvars의 두 값을 ["<VPN_NAT_IP>/32"]로 수정(Claude 미열람)
+3) edge·DB VM은 user_data ignore_changes라 tfvars 변경만으로는 재생성되지 않고, 현재 ufw가 SSH를 막아 원격 수정 불가
+   → terraform plan -replace=module.edge_nginx.cloudstack_instance.vm -replace=module.db_mariadb.cloudstack_instance.vm (데이터 적재 전, 사람 승인 apply)
+잔여 위험: SNAT 주소 1개를 모든 VPN 사용자가 공유하므로 출발지 제한은 "VPN 사용자 전체"까지만 좁힌다(설계 의도 10.8.0.0/24와 같은 범위)
+          → SSH 키 전용·PasswordAuthentication no·PermitRootLogin no·MaxAuthTries 3·최소 sudoers로 보완. SNAT 주소가 바뀌면 같은 절차로 재확인
+$ rm -rf "$HOME/.cache/patchstep-plan"   # 소비된 plan·원문 출력 즉시 삭제(EXECUTION_PROMPT P1-4)
+
+## 2-10. terraform plan -replace → Conftest → apply 2차(사람 승인)
+# 사용자: terraform.tfvars admin_cidrs·http_allowed_cidrs = ["<VPN_NAT_IP>/32"] 수정, 코드 diff 확인
+$ terraform -chdir=terraform plan -input=false -no-color -replace=module.edge_nginx.cloudstack_instance.vm -replace=module.db_mariadb.cloudstack_instance.vm -out="$HOME/.cache/patchstep-plan/tfplan"
+rc=0 — Plan: 3 to add, 1 to change, 3 to destroy.
+  -/+ module.edge_nginx.cloudstack_instance.vm            replaced, as requested (user_data만 변경)
+  -/+ module.edge_nginx.terraform_data.edge_config_apply  tainted → replace; allowed_ssh/http_cidrs "10.8.x.x/24" -> "{{VPN_NAT_IP}}/32", config_sha256 3bfc5587… -> b74463ab…
+  -/+ module.db_mariadb.cloudstack_instance.vm            replaced, as requested
+  ~   module.db_mariadb.terraform_data.db_firewall_policy allowed_ssh_cidrs "10.8.x.x/24" -> "{{VPN_NAT_IP}}/32" (in-place)
+  CKS 클러스터·키페어: 변경 없음
+$ conftest test plan-clean.json -p terraform/policies
+9 tests, 9 passed, 0 warnings, 0 failures, 0 exceptions (rc=0)
+$ KUBECONFIG=~/.kube/patchstep.config kubectl get nodes -o wide   (kubeconfig: 사용자가 컨트롤 노드 admin.conf를 scp, Claude 미열람)
+k8s-patchstep-control-…  Ready  control-plane  v1.32.5  10.0.x.x  Debian GNU/Linux 11 (bullseye)  containerd://1.7.18
+k8s-patchstep-node-…     Ready  <none>         v1.32.5  10.0.x.x  Debian GNU/Linux 11 (bullseye)  containerd://1.7.18
+
+$ terraform -chdir=terraform apply -input=false -no-color "$HOME/.cache/patchstep-plan/tfplan"    (2026-12-10T07:42:01Z ~ 2026-12-10T07:44:11Z UTC)
+rc=0 — Apply complete! Resources: 3 added, 1 changed, 3 destroyed.
+  edge·DB VM Destruction 16s → Creation DB 21s / edge 36s
+  edge_config_apply Creation complete after 1m19s (cloud-init 대기 포함): SSH Connected → file ×4 → patchstep-edge-apply
+    nginx -t: syntax is ok / test is successful
+    ufw reset → Default: deny (incoming), allow (outgoing), disabled (routed), Logging: on (low)
+    22/tcp ALLOW IN {{VPN_NAT_IP}} / 80/tcp ALLOW IN {{VPN_NAT_IP}} / OUT 53udp·53tcp·123udp·80tcp·443tcp Anywhere
+    nginx -T sha256: 424e4316a4995d3b6d2e851787a1a0965c0db8ae9a6c44cbdf19256c31dc6718
+    curl http://127.0.0.1/nginx-health -> ok
+  outputs: cks_cluster_name = "k8s-patchstep", edge_nginx_ip = "10.0.x.x", db_mariadb_ip = "10.0.x.x"
+  (upstream은 워커 목록 동기화 전 자리표시자 127.0.0.1:30080 — 다음 단계 sync-endpoints.sh가 채움)
+$ rm -rf "$HOME/.cache/patchstep-plan"
+
+## 2-11. scripts/sync-endpoints.sh --mode=workers (초기 IP 동기화)
+$ bash scripts/sync-endpoints.sh --mode=workers --dry-run      → rc=0 (cks-node-ips.list: control 1·worker 1, upstream-mode: workers, db-allow.list: worker 1)
+$ bash scripts/sync-endpoints.sh --mode=workers                → rc=0, 소요 7초
+  단계 1 edge-nginx: nginx -t ok, ufw 22/80 ALLOW IN {{VPN_NAT_IP}} 유지 + 9100/tcp ALLOW IN <worker IP>, curl /nginx-health -> ok
+                     nginx -T sha256 424e4316… -> 2a0ac0be… (upstream 자리표시자 → 워커 IP:30080)
+  단계 2 db-mariadb: ufw 22/tcp ALLOW IN {{VPN_NAT_IP}}, 3306/tcp·9100/tcp ALLOW IN <worker IP>
+  단계 3~5: patchstep·monitoring 네임스페이스 없음 → 건너뜀(P2·P3 bootstrap 뒤 재실행)

@@ -174,6 +174,12 @@ PATH_KEY = re.compile(r"(?i)path|file|uri|dir|cwd|folder|workspace|target|source
 NOT_PATH_KEY = re.compile(r"(?i)content|text|code|query|pattern|instruction|description|summary|replacement|chunk"
                           r"|message|explanation|comment|title|prompt|role")
 COMMAND_KEY = re.compile(r"(?i)^(command|commandline|command_line|cmd|script)$")
+# 편집 도구(agy edit_file 등)는 바꿀 원문을 `Target` 키로 넘긴다 — 같은 호출에 `Replacement`가 있을 때만 그 원문을 경로로 보지 않는다.
+# 이동·복사·이름 변경 도구의 `Target`은 목적지 경로이므로 계속 검사한다(P1 실호출에서 정상 편집이 거부된 결함 수정).
+EDIT_TOOL = re.compile(r"(?i)edit|replace")
+NOT_EDIT_TOOL = re.compile(r"(?i)move|rename|copy")
+EDIT_TEXT_KEY = re.compile(r"(?i)^(target|targetcontent|target_content|old_?string|old_?text)$")
+REPLACE_KEY = re.compile(r"(?i)^(replacement|replacementcontent|replacement_content|new_?string|new_?text)$")
 WEB_SEARCH_TOOL = re.compile(r"(?i)^search_web$")
 NET_TOOL = re.compile(r"(?i)web|url|browser|http|fetch|download|mcp")
 FORBID_TOOL = re.compile(r"(?i)command|terminal|shell|exec|run_|workflow|schedule|cron|timer|trigger|remote|deploy"
@@ -243,7 +249,10 @@ def decide(payload: dict, root: Path, active: dict | None) -> tuple[str, str, di
     base = Path(payload.get("cwd") or root)
     pairs = list(_pairs(args))
     strs = [(k, v) for k, v in pairs if isinstance(v, str)]
-    paths = [v for k, v in strs if PATH_KEY.search(k) and not NOT_PATH_KEY.search(k) and _pathlike(v)]
+    edit_like = (EDIT_TOOL.search(tool) and not NOT_EDIT_TOOL.search(tool)
+                 and any(REPLACE_KEY.match(k) for k, _ in strs))
+    paths = [v for k, v in strs if PATH_KEY.search(k) and not NOT_PATH_KEY.search(k)
+             and not (edit_like and EDIT_TEXT_KEY.match(k)) and _pathlike(v)]
     cmds = [v for k, v in strs if COMMAND_KEY.match(k)]
     info = {"id": call.get("id"), "tool": tool, "keys": sorted({k for k, _ in pairs})}
 
@@ -269,7 +278,8 @@ def decide(payload: dict, root: Path, active: dict | None) -> tuple[str, str, di
             if why:
                 return "deny", f"--out 4조건 위반: {why}", info
             if os.path.normcase(str(_real(p, base))) not in allowed:
-                return "deny", "이 실행의 --out 목록 밖: " + ", ".join(active.get("allowed_rel", [])), info
+                return "deny", (f"이 실행의 --out 목록 밖: {p[:80]!r} (허용: "
+                                + ", ".join(active.get("allowed_rel", [])) + ")"), info
         return "allow", "", info
     if SEARCH_TOOL.search(tool):
         if not paths:

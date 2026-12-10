@@ -1,0 +1,310 @@
+#cloud-config
+# Patchstep MariaDB 원장 VM 부트스트랩
+ssh_pwauth: false
+disable_root: true
+ssh_authorized_keys:
+  - ${ssh_public_key}
+
+users:
+  - name: ubuntu
+    groups: [adm]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+    sudo:
+      - "ALL=(root) NOPASSWD: /usr/local/sbin/patchstep-db-sync"
+      - "ALL=(root) NOPASSWD: /usr/local/sbin/patchstep-db-backup"
+      - "ALL=(root) NOPASSWD: /usr/local/sbin/patchstep-db-restore"
+      - "ALL=(root) NOPASSWD: /usr/sbin/ufw status verbose"
+
+package_update: true
+packages:
+  - mariadb-server
+  - prometheus-node-exporter
+  - ufw
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-patchstep.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      PasswordAuthentication no
+      PermitRootLogin no
+      KbdInteractiveAuthentication no
+      MaxAuthTries 3
+
+  - path: /etc/mysql/mariadb.conf.d/99-patchstep.cnf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      # CKS 워커 노드 접속 허용 (외부 접근은 ufw로 워커 IP만 제한)
+      [mysqld]
+      bind-address = 0.0.0.0
+
+  - path: /etc/patchstep/db-admin-cidrs
+    owner: root:root
+    permissions: '0644'
+    content: |
+%{ for c in admin_cidrs ~}
+      ${trimspace(c)}
+%{ endfor ~}
+
+  - path: /etc/patchstep/db-static-cidrs
+    owner: root:root
+    permissions: '0644'
+%{ if length(db_static_cidrs) > 0 ~}
+    content: |
+%{ for c in db_static_cidrs ~}
+      ${trimspace(c)}
+%{ endfor ~}
+%{ else ~}
+    content: ""
+%{ endif ~}
+
+  - path: /root/patchstep-init.sql
+    owner: root:root
+    permissions: '0600'
+    content: |
+      CREATE DATABASE IF NOT EXISTS patchstep;
+
+      CREATE TABLE IF NOT EXISTS patchstep.manifests (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        patch_version VARCHAR(32) NOT NULL,
+        file_name VARCHAR(128) NOT NULL,
+        sha256_hash CHAR(64) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS patchstep.worlds (
+        id INT PRIMARY KEY,
+        name VARCHAR(32) NOT NULL,
+        status VARCHAR(16) NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      );
+
+      INSERT INTO patchstep.manifests (patch_version, file_name, sha256_hash)
+      SELECT '1.0.0', 'patchstep-client-1.0.0.pak', SHA2('dummy-asset-1', 256)
+      FROM DUAL
+      WHERE NOT EXISTS (SELECT 1 FROM patchstep.manifests WHERE patch_version = '1.0.0');
+
+      INSERT INTO patchstep.manifests (patch_version, file_name, sha256_hash)
+      SELECT '1.0.1', 'patchstep-assets-1.0.1.pak', SHA2('dummy-asset-2', 256)
+      FROM DUAL
+      WHERE NOT EXISTS (SELECT 1 FROM patchstep.manifests WHERE patch_version = '1.0.1');
+
+      INSERT INTO patchstep.manifests (patch_version, file_name, sha256_hash)
+      SELECT '1.1.0', 'patchstep-season-1.1.0.pak', SHA2('dummy-asset-3', 256)
+      FROM DUAL
+      WHERE NOT EXISTS (SELECT 1 FROM patchstep.manifests WHERE patch_version = '1.1.0');
+
+      INSERT IGNORE INTO patchstep.worlds (id, name, status) VALUES
+        (1, 'world-01', 'online'),
+        (2, 'world-02', 'online'),
+        (3, 'world-03', 'online'),
+        (4, 'world-04', 'online'),
+        (5, 'world-05', 'online'),
+        (6, 'world-06', 'online'),
+        (7, 'world-07', 'online'),
+        (8, 'world-08', 'online'),
+        (9, 'world-09', 'online'),
+        (10, 'world-10', 'online'),
+        (11, 'world-11', 'online'),
+        (12, 'world-12', 'online'),
+        (13, 'world-13', 'online'),
+        (14, 'world-14', 'online'),
+        (15, 'world-15', 'online'),
+        (16, 'world-16', 'online'),
+        (17, 'world-17', 'online'),
+        (18, 'world-18', 'online'),
+        (19, 'world-19', 'online'),
+        (20, 'world-20', 'online');
+
+      CREATE USER IF NOT EXISTS 'patchstep_app'@'10.0.%' IDENTIFIED BY '${db_app_password}';
+      GRANT SELECT, INSERT, UPDATE, DELETE ON patchstep.* TO 'patchstep_app'@'10.0.%';
+      FLUSH PRIVILEGES;
+
+  - path: /usr/local/sbin/patchstep-db-sync
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      # 워커 IP 목록을 검증해 MariaDB VM ufw(22·3306·9100)를 동기화한다 (source/eval 금지).
+      set -euo pipefail
+
+      STAGING_LIST="/home/ubuntu/patchstep-staging/db-allow.list"
+      ADMIN_FILE="/etc/patchstep/db-admin-cidrs"
+      STATIC_FILE="/etc/patchstep/db-static-cidrs"
+
+      if [[ ! -f "$STAGING_LIST" || -L "$STAGING_LIST" ]]; then
+        echo "유효한 db-allow.list 파일이 없다: $STAGING_LIST" >&2
+        exit 1
+      fi
+      # ubuntu 권한으로 읽어 root 임시 파일에 복사한 뒤에만 검증·설치한다(TOCTOU 방지).
+      SAFE_LIST="$(mktemp)"
+      trap 'rm -f "$SAFE_LIST"' EXIT
+      runuser -u ubuntu -- cat -- "$STAGING_LIST" > "$SAFE_LIST"
+
+      WORKER_IPS=()
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] && continue
+        if [[ ! "$line" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+          echo "잘못된 IPv4 주소: $line" >&2
+          exit 1
+        fi
+        WORKER_IPS+=("$line")
+      done < "$SAFE_LIST"
+
+      ADMIN_CIDRS=()
+      if [[ -f "$ADMIN_FILE" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          if [[ ! "$line" =~ ^[0-9a-fA-F:.]+/[0-9]{1,3}$ ]]; then
+            echo "잘못된 관리자 CIDR: $line" >&2
+            exit 1
+          fi
+          ADMIN_CIDRS+=("$line")
+        done < "$ADMIN_FILE"
+      fi
+
+      if [[ "$${#ADMIN_CIDRS[@]}" -eq 0 ]]; then
+        echo "관리자 SSH CIDR이 비어 있어 방화벽 재적용을 중단한다" >&2
+        exit 1
+      fi
+
+      STATIC_CIDRS=()
+      if [[ -f "$STATIC_FILE" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          if [[ ! "$line" =~ ^[0-9a-fA-F:.]+/[0-9]{1,3}$ ]]; then
+            echo "잘못된 정적 DB CIDR: $line" >&2
+            exit 1
+          fi
+          STATIC_CIDRS+=("$line")
+        done < "$STATIC_FILE"
+      fi
+
+      install -m 0644 -o root -g root "$SAFE_LIST" /etc/patchstep/db-allow.list
+
+      ufw --force reset
+      ufw default deny incoming
+      ufw default allow outgoing
+
+      for cidr in "$${ADMIN_CIDRS[@]}"; do
+        ufw allow in proto tcp from "$cidr" to any port 22
+      done
+
+      if [[ "$${#WORKER_IPS[@]}" -gt 0 ]]; then
+        for ip in "$${WORKER_IPS[@]}"; do
+          ufw allow in proto tcp from "$ip" to any port 3306
+          ufw allow in proto tcp from "$ip" to any port 9100
+        done
+      fi
+
+      if [[ "$${#STATIC_CIDRS[@]}" -gt 0 ]]; then
+        for cidr in "$${STATIC_CIDRS[@]}"; do
+          ufw allow in proto tcp from "$cidr" to any port 3306
+          ufw allow in proto tcp from "$cidr" to any port 9100
+        done
+      fi
+
+      ufw logging low
+      ufw --force enable
+      ufw status verbose
+
+  - path: /usr/local/sbin/patchstep-db-backup
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      # MariaDB patchstep DB 논리 백업(.sql.gz), .sha256, .meta를 생성한다.
+      set -euo pipefail
+
+      NAME="$${1:-}"
+      if [[ ! "$NAME" =~ ^patchstep-([0-9]{8}T[0-9]{6}Z)\.sql\.gz$ ]]; then
+        echo "허용되지 않은 백업 파일 이름: $NAME" >&2
+        exit 1
+      fi
+      STAMP="$${BASH_REMATCH[1]}"
+      BACKUP_DIR="/var/backups/patchstep"
+
+      install -d -m 0755 "$BACKUP_DIR"
+      mysqldump --single-transaction --databases patchstep | gzip > "$BACKUP_DIR/$NAME"
+
+      cd "$BACKUP_DIR"
+      sha256sum "$NAME" > "$NAME.sha256"
+
+      ROWS="$(mysql -N -e 'SELECT COUNT(*) FROM patchstep.manifests')"
+      HASH="$(mysql -N -e 'SELECT id,patch_version,file_name,sha256_hash,created_at FROM patchstep.manifests ORDER BY id' | sha256sum | cut -d' ' -f1)"
+      LAST="$(mysql -N -e 'SELECT COALESCE(MAX(created_at), "") FROM patchstep.manifests')"
+
+      printf 'rows=%s\ndata_sha256=%s\nlast_row_time=%s\nbackup_utc=%s\n' \
+        "$ROWS" "$HASH" "$LAST" "$STAMP" > "$NAME.meta"
+      chmod 0644 "$NAME" "$NAME.sha256" "$NAME.meta"
+
+  - path: /usr/local/sbin/patchstep-db-restore
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      # 백업 파일 무결성(sha256) 검증 후 MariaDB에 복원하고 행 수·데이터 해시를 출력한다.
+      set -euo pipefail
+
+      NAME="$${1:-}"
+      if [[ ! "$NAME" =~ ^patchstep-[0-9]{8}T[0-9]{6}Z\.sql\.gz$ ]]; then
+        echo "허용되지 않은 백업 파일 이름: $NAME" >&2
+        exit 1
+      fi
+
+      BACKUP_DIR="/var/backups/patchstep"
+      STAGING_DIR="/home/ubuntu/patchstep-staging"
+      install -d -m 0755 "$BACKUP_DIR"
+
+      # 신규 복구 VM처럼 /var/backups/patchstep에 파일이 없으면 스테이징에서 안전하게 옮긴다.
+      if [[ ! -f "$BACKUP_DIR/$NAME" ]]; then
+        if [[ -f "$STAGING_DIR/$NAME" && ! -L "$STAGING_DIR/$NAME" && -f "$STAGING_DIR/$NAME.sha256" && ! -L "$STAGING_DIR/$NAME.sha256" ]]; then
+          # ubuntu 권한으로 읽어 복사한다(TOCTOU 방지)
+          runuser -u ubuntu -- cat -- "$STAGING_DIR/$NAME" > "$BACKUP_DIR/$NAME"
+          runuser -u ubuntu -- cat -- "$STAGING_DIR/$NAME.sha256" > "$BACKUP_DIR/$NAME.sha256"
+          chmod 0644 "$BACKUP_DIR/$NAME" "$BACKUP_DIR/$NAME.sha256"
+        else
+          echo "복원할 백업 또는 .sha256 파일이 없다: $NAME" >&2
+          exit 1
+        fi
+      fi
+
+      if [[ ! -f "$BACKUP_DIR/$NAME.sha256" ]]; then
+        echo "무결성 검증용 .sha256 파일이 없다: $BACKUP_DIR/$NAME.sha256" >&2
+        exit 1
+      fi
+
+      sha_line="$(grep -v '^[[:space:]]*$' "$BACKUP_DIR/$NAME.sha256" | head -n1 || true)"
+      sha_count="$(grep -vc '^[[:space:]]*$' "$BACKUP_DIR/$NAME.sha256" || true)"
+      sha_re='^[0-9a-f]{64} [ *]patchstep-[0-9]{8}T[0-9]{6}Z\.sql\.gz$'
+      if [[ "$sha_count" -ne 1 || ! "$sha_line" =~ $sha_re || "$sha_line" != *"$NAME" ]]; then
+        echo ".sha256 파일 형식이 올바르지 않다" >&2
+        exit 1
+      fi
+
+      cd "$BACKUP_DIR"
+      sha256sum -c "$NAME.sha256"
+      gunzip -c "$NAME" | mysql
+
+      ROWS="$(mysql -N -e 'SELECT COUNT(*) FROM patchstep.manifests')"
+      HASH="$(mysql -N -e 'SELECT id,patch_version,file_name,sha256_hash,created_at FROM patchstep.manifests ORDER BY id' | sha256sum | cut -d' ' -f1)"
+      printf 'rows=%s\ndata_sha256=%s\n' "$ROWS" "$HASH"
+
+runcmd:
+  - systemctl enable --now mariadb prometheus-node-exporter
+  - mysql < /root/patchstep-init.sql && shred -u /root/patchstep-init.sql
+  - systemctl restart mariadb ssh
+  - install -d -o ubuntu -g ubuntu -m 0700 /home/ubuntu/patchstep-staging
+  - install -d -m 0755 /var/backups/patchstep
+  - ufw --force reset
+  - ufw default deny incoming
+  - ufw default allow outgoing
+%{ for c in admin_cidrs ~}
+  - ufw allow in proto tcp from ${trimspace(c)} to any port 22
+%{ endfor ~}
+  - ufw logging low
+  - ufw --force enable

@@ -1,0 +1,38 @@
+# Patchstep 앞단 Nginx 사이트 설정 (Terraform 단일 경로 관리)
+server {
+    listen 80 default_server;
+    server_name _;
+
+    location = /nginx-health {
+        access_log off;
+        return 200 "ok\n";
+    }
+
+    location / {
+        proxy_pass http://patchstep_upstream;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 5s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        add_header X-Cache-Status $upstream_cache_status always;
+        access_log /var/log/nginx/patchstep.log patchstep;
+%{ if cache_enabled ~}
+
+        # L1 응답 캐시 (TTL 15초 < Valkey L2 TTL 30초)
+        proxy_cache patchstep_cache;
+        proxy_cache_methods GET HEAD;
+        proxy_cache_valid 200 15s;
+        proxy_cache_lock on;
+        proxy_cache_bypass $arg_nocache;
+        proxy_no_cache $arg_nocache;
+%{ if stale_enabled ~}
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        proxy_cache_background_update on;
+%{ endif ~}
+%{ endif ~}
+    }
+}

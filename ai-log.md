@@ -33,3 +33,63 @@
 - 확인 방법: `docker run --rm aquasec/trivy:0.76.1 sbom --help` → "Scan SBOM for vulnerabilities and licenses / Usage: trivy sbom [flags] SBOM_PATH"
 - 판정: **틀림** (실행 전 도구 도움말로 적발)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 생성은 `trivy image --input base.tar --format cyclonedx --output …`, 역추적·재스캔은 `trivy sbom <SBOM>`으로 나눠 실행해 CRITICAL 13건 일치를 확인했다(`evidence/P0-preflight.txt` 11절). S5·CI(`iac-sec-ci.yml`) 작성 때 같은 구분을 적용한다. 재발 방지: 계획의 CLI 문법은 고정 버전 도구의 `--help`로 먼저 확인한다.
+
+### [P1] 리포트 1~3장 설계 초안 (2026-12-10 15:58)
+- 사용 모델: Gemini (`scripts/agy-draft.py`, 호출만 자동, `gemini-4-neon-high`, 호출 002, 345초) / Claude (검산·대조·수정)
+- 맡긴 일: `docs/REPORT.md` 1장(서비스·우선순위·요구사항·규모)·2장(구성도·대안 8개·SPOF)·3장(도식 3종) 초안, 4~7장 제목
+- AI 결과 요약: 469줄, Mermaid 4종, 산정식 표, 대안 8행·SPOF 8행. `--input` 마스킹 검사가 `docs/PLAN.md`·`docs/EXECUTION_PROMPT.md`의 더미 시크릿 이름·원본 경로 문자열 언급(설계 문서 속 이름, 실제 값 아님)에 걸려, `--input` 대신 과제문에서 읽을 줄 범위(1~7절)만 지정했다.
+- 확인 방법: 산정식 독립 재계산·필수 요소·구성도 노드 이름 대조·금지 표현 검사 스크립트 47항목 PASS(`evidence/P1-design-check.txt`) → Claude 본문 정독 → 사람 `git diff`
+- 판정: **틀림** (Claude 정독에서 적발 — 자동 검사는 통과)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 과제·계획에 없는 **"3순위 성능·비용 효율"** 우선순위 행과 근거 없는 월드 "혼잡도" 필드를 지어냈다. 우선순위는 1·2순위만 남기고 성능·비용은 제약 조건으로 서술, "혼잡도" 삭제. 원문 계획의 "Ubuntu 보안 미러만 허용"(ufw는 도메인 제한 불가)도 구현 가능한 표현으로 바로잡았다. 재발 방지: 자동 검사(포함 여부)만으로는 '추가로 지어낸 내용'을 못 잡으므로 Gemini 초안은 원천 대비 **추가된 주장**을 정독으로 확인한다.
+
+### [P1] Gemini 위임 훅 — 정상 편집을 거부한 판정 결함 (2026-12-10 16:05)
+- 사용 모델: Claude (P0에서 작성한 보호 파일 `scripts/agy-secret-guard.py`) / 적발: 실호출 002의 훅 기록
+- 맡긴 일: (P0) PreToolUse 경로 판정
+- AI 결과 요약: 인자 이름에 `target`이 들어가면 경로로 보는 규칙 때문에, agy `edit_file`이 바꿀 **원문 텍스트**를 넘기는 `Target` 키를 경로로 판정해 `--out` 대상(`docs/REPORT.md`) 편집을 "목록 밖"으로 거부했다(거부 사유 문구도 허용 목록만 보여 원인을 가렸다).
+- 확인 방법: `.agy-calls/002-draft.tools.jsonl`의 deny 1건(keys `Path`·`Target`·`Replacement`) 분석 → 회귀 시험 5건 추가(편집 허용 2·목록 밖 편집 거부 1·`move_file` 목적지 `.git/hooks/pre-commit` 거부 2[가짜 `Replacement` 키 포함]) → `python tests/agy-harness-test.py` 96/96 PASS, `.git/hooks/pre-commit` 해시 불변
+- 판정: **틀림** (차단 쪽 오판이라 유출은 없었고 Gemini는 `write_file`로 우회 작성)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 편집 도구(이름에 edit/replace, move/rename/copy 제외)이고 같은 호출에 `Replacement` 키가 있을 때만 `Target`을 텍스트로 본다. 거부 사유에 문제 경로를 함께 출력한다. 재발 방지: 훅 시험에 실제 agy 도구 인자 모양(`.agy-calls/*.tools.jsonl`의 keys)을 반영한다.
+
+### [P1] Terraform·Conftest·sync-endpoints.sh 초안 (2026-12-10 16:20)
+- 사용 모델: Gemini (`scripts/agy-draft.py`, 호출 003: Terraform 18파일 375초 / 호출 004: Rego·단위 시험·fixture 5종·`scripts/sync-endpoints.sh` 430초, 훅 판정 41·30건 거부 0 — 훅 수정 후 `edit_file` 정상 통과) / Claude (설계 과제문·정적 검사·검토·수정)
+- 맡긴 일: 경로 H 루트·모듈 3종(`ignore_changes` + `terraform_data.edge_config_apply` 단일 경로, 최소 sudoers 래퍼), Conftest 3규칙(`resource_changes`·`planned_values`만 읽음), 노드 IP 동기화 스크립트
+- AI 결과 요약: Terraform 1,489줄 + 정책·스크립트 2,560줄. 스테이징 파일을 `source`하지 않고 정규식으로만 읽는 규칙, IP 마스킹 로그, 한도 합산 규칙(10 vCPU·20 GiB 위반 탐지)까지 구현
+- 확인 방법: `terraform fmt -check`·`trivy config`(0.76.1)·`gitleaks --no-git`·`shellcheck`·`conftest verify`(11/11)·정상 fixture 통과·위반 fixture 4/4 차단 + cloud-init 템플릿 더미 렌더링 YAML 파싱·내장 root 스크립트 5종 `bash -n`/`shellcheck` → Claude 정독 → 사람 `git diff`(`evidence/P1-iac-gates.txt` 1절)
+- 판정: **틀림** (정적 게이트·Claude 정독에서 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지:
+  1. (Gemini, fmt 게이트 적발) `edge-nginx/main.tf` 맵 정렬 불일치 → `terraform fmt`.
+  2. (Gemini 구현 + Claude 과제문 공백, Claude 정독 적발 — 보안) root 래퍼가 "심볼릭 링크 아님"을 검사한 뒤 `install`로 복사하는 사이에 ubuntu가 링크로 바꾸면 root 전용 파일을 0644로 복사할 수 있는 TOCTOU. → 스테이징 파일을 `runuser -u ubuntu -- cat`으로 읽어 root 임시 폴더에 복사한 뒤 검증·설치(edge apply, db-sync, db-restore).
+  3. (Claude 과제문 오류, Claude 자체 검토 적발) 비밀번호를 "환경 변수로만 주입"하라고 지시했으나 `docs/EXECUTION_PROMPT.md` 565줄은 "사용자가 별도 터미널에서 로컬 `terraform.tfvars`에 직접 입력"이다(Claude 세션의 Bash는 사용자 터미널 환경 변수를 볼 수 없어 plan도 불가). → 변수 설명·`terraform.tfvars.example` 정정.
+  4. (Claude 설계 공백) DB `user_data`에 비밀번호가 들어 있어 S4 로테이션 때 tfvars를 바꾸면 운영 중 DB VM이 갱신·재시작될 위험 → `ignore_changes = [user_data]`(새 값은 S1·P5 재생성 때 반영).
+  재발 방지: 과제문 작성 시 EXECUTION_PROMPT의 승인·주입 절차 줄을 직접 인용하고, root 권한 래퍼 검토 항목에 "검사-사용 사이 경쟁(TOCTOU)"을 넣는다.
+
+### [P1] Claude 수정 파일 줄 끝 CRLF 저장 (2026-12-10 16:30)
+- 사용 모델: Claude (Windows에서 Python `Path.write_text`로 리포트·Terraform·하네스 파일 수정) / 적발: `git diff --stat`의 "CRLF will be replaced by LF" 경고
+- AI 결과 요약: `write_text`의 기본 줄 끝 변환으로 11개 파일(cloud-init 템플릿 2종 포함)이 CRLF가 됐다. Git은 커밋 때 LF로 정규화하지만 Terraform은 작업 사본을 그대로 읽으므로, 그대로 apply했다면 VM의 root 스크립트(`#!/usr/bin/env bash\r`)가 실행되지 않았을 것이다. Git Bash `grep $'\r'`와 템플릿 YAML 렌더링 검사도 이를 잡지 못했다.
+- 확인 방법: 바이트 단위 검사(`b'\r\n'` 개수) → LF 변환 → 정적 검사 묶음에 "작업 사본 텍스트 파일 CR 0건" 검사 8을 추가해 rc=0
+- 판정: **틀림** (실행 전 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 이후 Python 파일 쓰기는 `open(..., "w", newline="\n")`만 쓰고, 정적 검사 묶음에 CR 검사를 상시 포함한다.
+
+### [P1] 모듈 `required_version` 누락 (2026-12-10 16:25)
+- 사용 모델: Gemini (호출 003, Terraform 모듈 초안) / 적발: `tflint --recursive`(terraform_required_version)
+- AI 결과 요약: 하위 모듈 3개(`cks`·`edge-nginx`·`db-mariadb`)의 `terraform` 블록에 `required_providers`만 있고 `required_version`이 없었다. `validate`는 통과해 실행 전 게이트에서만 드러남.
+- 확인 방법: `tflint --chdir=terraform --recursive` 1차 rc=2(경고 3건) → 수정 뒤 rc=0, `validate`·`fmt -check` rc=0
+- 판정: **틀림** (경미, 실행 전 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 세 모듈에 루트와 같은 `required_version = ">= 1.17.0, < 2.0.0"` 추가. 이후 Terraform 과제문에 "모든 모듈에 required_version·required_providers"를 명시한다.
+
+### [P1] VPN 출발지 대역 가정 오류로 apply 부분 실패 (2026-12-10 16:40)
+- 사용 모델: Claude (Terraform 기본값·과제문 설계) — 근거 문서(EXECUTION_PROMPT 92줄 "VPN 10.8.0.0/24")를 VM 측 출발지로 그대로 해석
+- AI 결과 요약: `admin_cidrs`·`http_allowed_cidrs` 기본값을 `10.8.0.0/24`로 두었다. VPN 서버가 클라이언트 주소를 자기 공유망 주소로 SNAT해, cloud-init이 ufw를 켠 뒤 edge `terraform_data` provisioner의 두 번째 SSH 연결이 `i/o timeout`으로 실패(5/6 생성). PROGRESS에 "미확인 위험"으로 적어 두었지만 apply 전에 실측하지 않았다. PLAN 281줄의 "`auth.log` 출발지 확인 후 CIDR 제한(W07-lab p10)" 메모를 기본값에 반영하지 않은 것이 직접 원인.
+- 확인 방법: 컨트롤 노드(ufw 없음) `echo $SSH_CLIENT` → VPN 서버 주소, PC `ipconfig` → 10.8.0.x, `/dev/tcp` 시험 edge 22·80·DB 22 timeout / 컨트롤 22 open
+- 판정: **틀림** (실행 중 적발, 데이터 적재 전이라 VM 2대 재생성으로 복구)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 잘못된 기본값 삭제(필수 변수), 설명·tfvars.example에 SNAT 확인 절차 명시. 앞으로 "미확인 위험"이 apply 실패로 이어질 수 있으면 apply 전에 값싼 실측(컨트롤 노드 SSH 등)을 먼저 하고, 불가능하면 승인 요청에 실패 시 비용을 함께 적는다.
+
+### [P1] 리포트 4장 초안 (2026-12-10 17:00)
+- 사용 모델: Gemini (`scripts/agy-draft.py` 호출 005, `--out docs/REPORT.md`, 과제문은 `--prompt`로 전달 — `--task`는 저장소 밖·`.agy-calls/` 경로를 읽기 거부) / 도구 20회, 거부 0, `--out` 밖 변경 0
+- AI 결과 요약: 4-1~4-8(코드 구조·변수·단일 경로 실측과 트레이드오프·미지원 예외 5건·정적 게이트 8종·Conftest 3규칙·P1 배포 타임라인과 교훈·P5 계획) + 목차 하위 링크 8줄. 수치·시각은 증거와 일치.
+- 확인 방법: 4장 전체 정독 + 코드 대조(sudoers 15~19줄, ufw 14~24줄, 래퍼 허용 파일 6종, 변수 검증식, `next_steps` 4단계, fixture별 차단 건수, 증거 타임스탬프) + 1~3장 검산 스크립트 재실행(54 PASS, FAIL 1건은 4장의 금지값 설명 `0.0.0.0/0` 언급이라 정상)
+- 판정: **부분 틀림** (3건, Claude 정독 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지:
+  1. (Gemini) 디렉터리 트리에서 단위 시험 11건을 `patchstep.rego`에 있다고 적음 → `patchstep_test.rego` 줄 추가(과제문 읽기 범위에 시험 파일이 없어 추정한 것 — 범위 밖 사실은 쓰지 말라는 규칙을 과제문에 명시).
+  2. (Gemini) data 소스 속성을 `filter.name = var.zone_name`처럼 실제와 다른 표기로 씀 → `filter { name = "name", value = ... }`.
+  3. (Claude 증거 오류를 Gemini가 그대로 옮김) `evidence/P1-iac-gates.txt` 1절 trivy 명령 표시 문자열에 실제로 쓰지 않은 `--severity CRITICAL,HIGH,MEDIUM,LOW`가 있었음 → 증거에 정정 주석, 리포트는 `config --exit-code 1`(전 등급)로 수정. 증거의 명령 줄은 실행 문자열을 그대로 옮겨 적는다.

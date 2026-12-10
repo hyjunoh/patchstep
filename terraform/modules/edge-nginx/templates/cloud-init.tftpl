@@ -1,0 +1,365 @@
+#cloud-config
+# Patchstep 앞단 Nginx VM 최초 부트스트랩 (이후 변경은 patchstep-edge-apply 단일 경로)
+ssh_pwauth: false
+disable_root: true
+ssh_authorized_keys:
+  - ${ssh_public_key}
+
+users:
+  - name: ubuntu
+    groups: [adm]
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+      - ${ssh_public_key}
+    sudo:
+      - "ALL=(root) NOPASSWD: /usr/local/sbin/patchstep-edge-apply"
+      - "ALL=(root) NOPASSWD: /usr/local/sbin/patchstep-edge-collect"
+      - "ALL=(root) NOPASSWD: /usr/sbin/nginx -T"
+      - "ALL=(root) NOPASSWD: /usr/sbin/ufw status verbose"
+
+package_update: true
+packages:
+  - nginx
+  - ufw
+  - prometheus-node-exporter
+  - curl
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-patchstep.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      PasswordAuthentication no
+      PermitRootLogin no
+      KbdInteractiveAuthentication no
+      MaxAuthTries 3
+
+  - path: /etc/patchstep/cks-node-ips.list
+    owner: root:root
+    permissions: '0644'
+    content: ""
+
+  - path: /etc/patchstep/upstream-mode
+    owner: root:root
+    permissions: '0644'
+    content: |
+      workers
+
+  - path: /usr/local/sbin/patchstep-edge-apply
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      # 스테이징 파일(허용 목록)을 검증·설치하고 Nginx·ufw·보안 패치를 안전하게 반영한다.
+      set -euo pipefail
+
+      STAGING="/home/ubuntu/patchstep-staging"
+      ETC_DIR="/etc/patchstep"
+      mkdir -p "$ETC_DIR"
+
+      INSTALLED_STAGING=()
+
+      backup_file() {
+        local dst="$1"
+        if [[ -f "$dst" ]]; then
+          cp -p "$dst" "$${dst}.bak"
+        fi
+      }
+
+      # 스테이징(ubuntu 소유) 파일은 ubuntu 권한으로 읽어 root 전용 임시 폴더에 복사한 뒤에만 검증·설치한다.
+      # (검사 직후 심볼릭 링크로 바꿔 root만 읽을 수 있는 파일을 복사시키는 TOCTOU 방지)
+      SAFE_DIR="$(mktemp -d)"
+      trap 'rm -rf "$SAFE_DIR"' EXIT
+      for n in patchstep.env ufw-base.rules nginx-http.conf nginx-site.conf cks-node-ips.list upstream-mode; do
+        if [[ -L "$STAGING/$n" ]]; then
+          echo "심볼릭 링크 스테이징 파일 거부: $n" >&2
+          exit 1
+        fi
+        if [[ -e "$STAGING/$n" ]]; then
+          runuser -u ubuntu -- cat -- "$STAGING/$n" > "$SAFE_DIR/$n"
+        fi
+      done
+
+      # a) 스테이징 디렉터리의 허용된 파일만 검증 후 설치 (source/eval 절대 금지)
+      # nginx -t 실패 시 직전 상태로 복원할 수 있도록 기존 Nginx 설정을 먼저 백업한다.
+      backup_file /etc/nginx/conf.d/patchstep-http.conf
+      backup_file /etc/nginx/sites-available/patchstep
+      backup_file /etc/nginx/conf.d/patchstep-upstream.conf
+
+      if [[ -f "$SAFE_DIR/patchstep.env" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          if [[ ! "$line" =~ ^(UPSTREAM_MAX_FAILS=[0-9]+|UPSTREAM_FAIL_TIMEOUT=[0-9]+s|EGRESS_LOCKDOWN=(true|false)|SECURITY_PATCH=(true|false))$ ]]; then
+            echo "patchstep.env 형식 오류: $line" >&2
+            exit 1
+          fi
+        done < "$SAFE_DIR/patchstep.env"
+        backup_file "$ETC_DIR/patchstep.env"
+        install -m 0644 -o root -g root "$SAFE_DIR/patchstep.env" "$ETC_DIR/patchstep.env"
+        INSTALLED_STAGING+=("$STAGING/patchstep.env")
+      fi
+
+      if [[ -f "$SAFE_DIR/ufw-base.rules" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          if [[ ! "$line" =~ ^allow\ (in|out)\ (tcp|udp)\ [0-9]{1,5}\ (from|to)\ ([0-9./]+|any)$ ]]; then
+            echo "ufw-base.rules 형식 오류: $line" >&2
+            exit 1
+          fi
+        done < "$SAFE_DIR/ufw-base.rules"
+        backup_file "$ETC_DIR/ufw-base.rules"
+        install -m 0644 -o root -g root "$SAFE_DIR/ufw-base.rules" "$ETC_DIR/ufw-base.rules"
+        INSTALLED_STAGING+=("$STAGING/ufw-base.rules")
+      fi
+
+      if [[ -f "$SAFE_DIR/nginx-http.conf" ]]; then
+        install -m 0644 -o root -g root "$SAFE_DIR/nginx-http.conf" /etc/nginx/conf.d/patchstep-http.conf
+        INSTALLED_STAGING+=("$STAGING/nginx-http.conf")
+      fi
+
+      if [[ -f "$SAFE_DIR/nginx-site.conf" ]]; then
+        install -m 0644 -o root -g root "$SAFE_DIR/nginx-site.conf" /etc/nginx/sites-available/patchstep
+        INSTALLED_STAGING+=("$STAGING/nginx-site.conf")
+      fi
+
+      if [[ -f "$SAFE_DIR/cks-node-ips.list" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          if [[ ! "$line" =~ ^(control|worker)\ ([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+            echo "cks-node-ips.list 형식 오류: $line" >&2
+            exit 1
+          fi
+        done < "$SAFE_DIR/cks-node-ips.list"
+        backup_file "$ETC_DIR/cks-node-ips.list"
+        install -m 0644 -o root -g root "$SAFE_DIR/cks-node-ips.list" "$ETC_DIR/cks-node-ips.list"
+        INSTALLED_STAGING+=("$STAGING/cks-node-ips.list")
+      fi
+
+      if [[ -f "$SAFE_DIR/upstream-mode" ]]; then
+        mode_count=0
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          mode_count=$((mode_count + 1))
+          if [[ ! "$line" =~ ^(workers|pin\ ([0-9]{1,3}\.){3}[0-9]{1,3})$ ]]; then
+            echo "upstream-mode 형식 오류: $line" >&2
+            exit 1
+          fi
+        done < "$SAFE_DIR/upstream-mode"
+        if (( mode_count != 1 )); then
+          echo "upstream-mode는 정확히 1줄이어야 한다" >&2
+          exit 1
+        fi
+        backup_file "$ETC_DIR/upstream-mode"
+        install -m 0644 -o root -g root "$SAFE_DIR/upstream-mode" "$ETC_DIR/upstream-mode"
+        INSTALLED_STAGING+=("$STAGING/upstream-mode")
+      fi
+
+      # b) patchstep.env 값을 grep 정규식으로만 읽기
+      UPSTREAM_MAX_FAILS="3"
+      UPSTREAM_FAIL_TIMEOUT="30s"
+      EGRESS_LOCKDOWN="false"
+      SECURITY_PATCH="false"
+      if [[ -f "$ETC_DIR/patchstep.env" ]]; then
+        val="$(grep -E '^UPSTREAM_MAX_FAILS=[0-9]+$' "$ETC_DIR/patchstep.env" | tail -n1 | cut -d= -f2 || true)"
+        [[ -n "$val" ]] && UPSTREAM_MAX_FAILS="$val"
+        val="$(grep -E '^UPSTREAM_FAIL_TIMEOUT=[0-9]+s$' "$ETC_DIR/patchstep.env" | tail -n1 | cut -d= -f2 || true)"
+        [[ -n "$val" ]] && UPSTREAM_FAIL_TIMEOUT="$val"
+        val="$(grep -E '^EGRESS_LOCKDOWN=(true|false)$' "$ETC_DIR/patchstep.env" | tail -n1 | cut -d= -f2 || true)"
+        [[ -n "$val" ]] && EGRESS_LOCKDOWN="$val"
+        val="$(grep -E '^SECURITY_PATCH=(true|false)$' "$ETC_DIR/patchstep.env" | tail -n1 | cut -d= -f2 || true)"
+        [[ -n "$val" ]] && SECURITY_PATCH="$val"
+      fi
+
+      # c) /etc/nginx/conf.d/patchstep-upstream.conf 생성
+      UPSTREAM_CONF="/etc/nginx/conf.d/patchstep-upstream.conf"
+
+      MODE_LINE="workers"
+      if [[ -f "$ETC_DIR/upstream-mode" ]]; then
+        MODE_LINE="$(grep -v '^[[:space:]]*$' "$ETC_DIR/upstream-mode" | head -n1 || true)"
+        [[ -z "$MODE_LINE" ]] && MODE_LINE="workers"
+      fi
+
+      TARGET_IPS=()
+      if [[ "$MODE_LINE" == "workers" ]]; then
+        if [[ -f "$ETC_DIR/cks-node-ips.list" ]]; then
+          while IFS= read -r line || [[ -n "$line" ]]; do
+            [[ -z "$line" ]] && continue
+            if [[ "$line" =~ ^worker\ (([0-9]{1,3}\.){3}[0-9]{1,3})$ ]]; then
+              TARGET_IPS+=("$${BASH_REMATCH[1]}")
+            fi
+          done < "$ETC_DIR/cks-node-ips.list"
+        fi
+      elif [[ "$MODE_LINE" =~ ^pin\ (([0-9]{1,3}\.){3}[0-9]{1,3})$ ]]; then
+        TARGET_IPS+=("$${BASH_REMATCH[1]}")
+      else
+        echo "지원하지 않는 upstream-mode: $MODE_LINE" >&2
+        exit 1
+      fi
+
+      {
+        echo "upstream patchstep_upstream {"
+        if [[ "$${#TARGET_IPS[@]}" -eq 0 ]]; then
+          echo "    server 127.0.0.1:30080 max_fails=$${UPSTREAM_MAX_FAILS} fail_timeout=$${UPSTREAM_FAIL_TIMEOUT};"
+        else
+          for ip in "$${TARGET_IPS[@]}"; do
+            echo "    server $${ip}:30080 max_fails=$${UPSTREAM_MAX_FAILS} fail_timeout=$${UPSTREAM_FAIL_TIMEOUT};"
+          done
+        fi
+        echo "    keepalive 16;"
+        echo "}"
+      } > "$UPSTREAM_CONF"
+      chmod 0644 "$UPSTREAM_CONF"
+
+      # d) Nginx 사이트 활성화, 문법 검증(실패 시 .bak 복원), 리로드
+      ln -sf /etc/nginx/sites-available/patchstep /etc/nginx/sites-enabled/patchstep
+      rm -f /etc/nginx/sites-enabled/default
+
+      if ! nginx -t; then
+        echo "nginx -t 실패: 직전 .bak 설정으로 복원한다" >&2
+        for f in /etc/nginx/conf.d/patchstep-http.conf /etc/nginx/sites-available/patchstep /etc/nginx/conf.d/patchstep-upstream.conf; do
+          if [[ -f "$${f}.bak" ]]; then
+            cp -p "$${f}.bak" "$f"
+          fi
+        done
+        exit 1
+      fi
+      systemctl reload nginx
+
+      # e) ufw 규칙 검증 및 재적용 (노드 IP 의존 규칙 보존)
+      BASE_RULES="$ETC_DIR/ufw-base.rules"
+      if [[ ! -f "$BASE_RULES" ]]; then
+        echo "ufw-base.rules 파일이 없다: $BASE_RULES" >&2
+        exit 1
+      fi
+
+      UFW_CMDS=()
+      while IFS= read -r line || [[ -n "$line" ]]; do
+        [[ -z "$line" ]] && continue
+        if [[ ! "$line" =~ ^allow\ (in|out)\ (tcp|udp)\ ([0-9]{1,5})\ (from|to)\ ([0-9./]+|any)$ ]]; then
+          echo "ufw-base.rules 규칙 오류: $line" >&2
+          exit 1
+        fi
+        dir="$${BASH_REMATCH[1]}"
+        proto="$${BASH_REMATCH[2]}"
+        port="$${BASH_REMATCH[3]}"
+        prep="$${BASH_REMATCH[4]}"
+        addr="$${BASH_REMATCH[5]}"
+        if (( port < 1 || port > 65535 )); then
+          echo "잘못된 포트 번호: $port" >&2
+          exit 1
+        fi
+        if [[ "$dir" == "in" && "$prep" == "from" ]]; then
+          UFW_CMDS+=("allow in proto $proto from $addr to any port $port")
+        elif [[ "$dir" == "out" && "$prep" == "to" ]]; then
+          UFW_CMDS+=("allow out proto $proto to $addr port $port")
+        else
+          echo "ufw 방향과 전치사 불일치: $line" >&2
+          exit 1
+        fi
+      done < "$BASE_RULES"
+
+      ufw --force reset
+      ufw default deny incoming
+      if [[ "$EGRESS_LOCKDOWN" == "true" ]]; then
+        ufw default deny outgoing
+      else
+        ufw default allow outgoing
+      fi
+
+      if [[ "$${#UFW_CMDS[@]}" -gt 0 ]]; then
+        for cmd in "$${UFW_CMDS[@]}"; do
+          read -r -a args <<< "$cmd"
+          ufw "$${args[@]}"
+        done
+      fi
+
+      if [[ -f "$ETC_DIR/cks-node-ips.list" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+          [[ -z "$line" ]] && continue
+          if [[ "$line" =~ ^(control|worker)\ (([0-9]{1,3}\.){3}[0-9]{1,3})$ ]]; then
+            role="$${BASH_REMATCH[1]}"
+            node_ip="$${BASH_REMATCH[2]}"
+            if [[ "$role" == "worker" ]]; then
+              ufw allow in proto tcp from "$node_ip" to any port 9100
+            fi
+            if [[ "$EGRESS_LOCKDOWN" == "true" ]]; then
+              ufw allow out proto tcp to "$node_ip" port 30080
+            fi
+          fi
+        done < "$ETC_DIR/cks-node-ips.list"
+      fi
+
+      ufw logging low
+      ufw --force enable
+
+      # f) SECURITY_PATCH=true 시 보안 패키지 업그레이드
+      if [[ "$SECURITY_PATCH" == "true" ]]; then
+        apt-get update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install nginx nginx-common openssl
+        if command -v unattended-upgrade >/dev/null 2>&1; then
+          unattended-upgrade -v
+        fi
+        nginx -t
+        systemctl reload nginx
+      fi
+
+      # 적용 완료된 스테이징 파일 정리
+      if [[ "$${#INSTALLED_STAGING[@]}" -gt 0 ]]; then
+        for sf in "$${INSTALLED_STAGING[@]}"; do
+          rm -f "$sf"
+        done
+      fi
+
+      # g) 검증 결과 출력
+      nginx -T 2>/dev/null | sha256sum
+      ufw status verbose
+      curl -fsS http://127.0.0.1/nginx-health
+
+  - path: /usr/local/sbin/patchstep-edge-collect
+    owner: root:root
+    permissions: '0755'
+    content: |
+      #!/usr/bin/env bash
+      # S4 차단 전 edge-nginx 로그·설정·방화벽 상태를 tar.gz로 stdout에 출력한다.
+      set -euo pipefail
+      shopt -s nullglob
+
+      TMP_DIR="$(mktemp -d)"
+      trap 'rm -rf "$TMP_DIR"' EXIT
+
+      STAGE="$TMP_DIR/edge-evidence"
+      mkdir -p "$STAGE/var/log/nginx" "$STAGE/etc"
+
+      ufw status verbose > "$STAGE/ufw-status.txt" 2>&1 || true
+
+      for f in /var/log/ufw.log*; do
+        cp -a "$f" "$STAGE/var/log/" 2>/dev/null || true
+      done
+      for f in /var/log/nginx/*.log; do
+        cp -a "$f" "$STAGE/var/log/nginx/" 2>/dev/null || true
+      done
+      if [[ -d /etc/nginx ]]; then
+        cp -a /etc/nginx "$STAGE/etc/"
+      fi
+      if [[ -d /etc/patchstep ]]; then
+        cp -a /etc/patchstep "$STAGE/etc/"
+      fi
+
+      tar -czf - -C "$TMP_DIR" edge-evidence
+
+runcmd:
+  - mkdir -p /var/cache/nginx/patchstep
+  - chown -R www-data:www-data /var/cache/nginx/patchstep
+  - install -d -m 0755 /etc/patchstep
+  - install -d -o ubuntu -g ubuntu -m 0700 /home/ubuntu/patchstep-staging
+  - systemctl enable --now nginx prometheus-node-exporter
+  - systemctl restart ssh
+  - ufw --force reset
+  - ufw default deny incoming
+  - ufw default allow outgoing
+%{ for c in admin_cidrs ~}
+  - ufw allow in proto tcp from ${trimspace(c)} to any port 22
+%{ endfor ~}
+  - ufw logging low
+  - ufw --force enable
