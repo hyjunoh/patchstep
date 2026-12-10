@@ -64,9 +64,9 @@ valkey:
 mariadb:
   port: 3306
 
-# kube-prometheus-stack CRD 설치 이후 enabled: true로 전환한다
+# kube-prometheus-stack(ServiceMonitor CRD)이 기본 구성에 포함되어 true(P2 kps 설치 후 전환) — 새 클러스터에서는 kps를 먼저 설치한다
 serviceMonitor:
-  enabled: false
+  enabled: true
   labels:
     release: kps
   path: /metrics

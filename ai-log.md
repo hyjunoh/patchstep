@@ -114,3 +114,24 @@
 - 확인 방법: 같은 시험을 수정 전후로 반복 측정 — ① `retry=Retry(NoBackoff(), 0)`·`retry_on_timeout=False` → 614ms·615ms ② `ping(reconnect=False)`(재연결 1회), IP 접속 → 2092ms(= connect_timeout 2초 1회) ③ 결과 표의 대상 파일 목록 대조 → 렌더링 결과를 따로 검사해 KSV-0125 2건 확인(Docker Hub 사용 사전 결정으로 미조치, 사유는 증거 1-3절)
 - 판정: **틀림** (실행 시험에서 적발, 배포 전)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정 반영, 측정을 `tests/app-local-test.sh` X1~X3으로 고정. DB 행은 코드 수정과 접속 방식(DNS→IP)을 함께 바꿔 측정해 두 요인을 나누어 재지 않았다는 점을 증거에 적었다. 재발 방지: 타임아웃을 정할 때 클라이언트 라이브러리의 기본 재시도·재연결 횟수를 함께 확인하고, 스캐너는 rc뿐 아니라 **검사된 대상 목록**까지 확인한다.
+
+### [P2] Secret 생성 스크립트의 클라이언트 측 apply — 값이 어노테이션에 복제됨 (2026-12-10 17:58)
+- 사용 모델: Claude (`scripts/create-app-secret.sh` 단독 작성, 커밋 4f45b04) / 적발: 사용자 실행 직전 Claude 재검토
+- AI 결과 요약: 값을 화면·인자·파일에 남기지 않도록 env 파일(umask 077, shred)과 `--dry-run=client -o yaml | kubectl apply -f -`를 썼으나, 클라이언트 측 apply는 적용한 객체 전체를 `kubectl.kubernetes.io/last-applied-configuration` 어노테이션에 저장한다. Secret이면 base64 값이 어노테이션에 한 벌 더 생기고, 값을 숨겨 주는 `kubectl describe secret`도 어노테이션은 출력하므로 증거 캡처·AIOps 진단(S4) 중 노출될 수 있었다.
+- 확인 방법: 더미 Secret으로 두 방식의 어노테이션을 비교하려 했으나 Claude 세션의 Secret 생성은 권한 규칙으로 거부됨(의도된 가드레일) → kubectl 문서 동작에 근거해 수정하고, 사용자 실행 뒤 어노테이션 **키 이름만** 출력해 `last-applied-configuration` 부재를 확인한다(값 미출력).
+- 판정: **틀림** (실행 전 적발, 실제 값 노출 없음)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: `kubectl apply --server-side --field-manager=create-app-secret`로 변경(managedFields에는 필드 이름만 남음). 재발 방지: Secret을 만드는 모든 경로(S4 로테이션 포함)는 서버 측 apply 또는 `create`만 쓰고, 생성 뒤 어노테이션 키 목록 점검을 절차에 넣는다.
+
+### [P2] 파드 분산 규칙이 롤링 업데이트에서 무력화 (2026-12-10 18:45)
+- 사용 모델: Gemini (호출 006, `deployment-api.yaml`·`envoyproxy.yaml`의 `topologySpreadConstraints`) / Claude (정독에서 놓침) / 적발: 워커 2대 전환 뒤 실제 배치 확인
+- AI 결과 요약: `maxSkew: 1`·`whenUnsatisfiable: ScheduleAnyway`만 두어, `rollout restart` 때 남아 있던 이전 ReplicaSet 파드(worker-1)까지 분산 계산에 들어가 새 API 2개·Envoy 2개가 모두 빈 worker-2에 배치됐다. 그대로 S1 '개선 후'를 쟀다면 worker-2 정지 = 전체 중단으로, 개선 효과가 없는 것처럼 측정됐을 것이다.
+- 확인 방법: `kubectl get pods -o wide`(분산 실패) → 수정 후 `kubectl apply --dry-run=server`·`helm upgrade` → 저장된 스펙에서 `matchLabelKeys`·`nodeTaintsPolicy` 확인 → 워커별 1개씩 배치 확인(`evidence/S1-node-failover.txt` 4절)
+- 판정: **틀림** (배포 검증에서 적발, 장애 주입 전)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 두 파일에 `matchLabelKeys: [pod-template-hash]`, `nodeTaintsPolicy: Honor` 추가. 재발 방지: 분산·이중화 설정은 렌더링 정적 검사로 끝내지 않고, 장애 주입 직전에 실제 노드별 배치를 확인 단계로 둔다.
+
+### [P2] 관측 기반 값 파일·S1 측정 도구·리포트 5장 (2026-12-10 20:30)
+- 사용 모델: Claude 단독 (Gemini 위임 없음 — 강의 자산 kps 값 파일을 기반으로 한 소규모 변경이라 직접 작성)
+- 맡긴 일: `k8s/observability/kps-values.yaml`(worker-1 배치·VM 9100 수집 잡·`grafana.admin.existingSecret`), `metrics-server-values.yaml`, `scripts/create-grafana-secret.sh`, `scripts/s1-curl-loop.sh`·`scripts/s1-summary.py`, `docs/REPORT.md` 도식 보완·5-1·5-2
+- AI 결과 요약: Grafana 비밀번호를 `--set` 대신 사용자가 만든 Secret만 참조하도록 바꿨고, metrics-server `--kubelet-insecure-tls`는 근거를 실측한 뒤 넣었다.
+- 확인 방법: `helm template` 렌더링 대조(nodeSelector 6종·NodePort 3종·Grafana `secretKeyRef grafana-admin`·기본 비밀번호 문자열 0건·retention 2d), `openssl s_client`로 kubelet 서빙 인증서 발급자 확인(노드 자체 CA) 후 플래그 결정, 설치 뒤 Prometheus targets API(12잡 up)·PromQL·`kubectl top`, 사람 diff 확인. REPORT 수치는 증거 파일 값과 대조.
+- 판정: **맞음** (값 파일·스크립트는 실행 전 검증과 설치 결과가 일치). 단, 작성 중 Claude 실수 2건은 커밋 전 적발: ① 증거 첨부 필터가 405·404 결과 줄의 명령 줄만 지움(즉시 복원) ② Windows Python 표준 출력 리다이렉트로 증거 파일에 CR 14개 유입(바이트 검사로 적발·제거 — P1 CRLF 재발 방지는 파일 쓰기만 다뤘고 표준 출력 경로는 빠져 있었음, 이후 증거 첨부 뒤 CR 검사를 상시 실행).

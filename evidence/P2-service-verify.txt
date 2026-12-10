@@ -174,3 +174,201 @@ rc=0
 | DB 중지 | 503 8036ms | 풀 연결 `ping(reconnect=True)` 재연결 + 실패 뒤 `_new_db_conn()` 재연결 = 연결 시도 2회, 로컬 측정은 DNS 이름(p2-db) 접속이라 중지 컨테이너 DNS 지연까지 포함 | `ping(reconnect=False)`(재연결은 1회), 시험은 IP 접속(K8s ClusterIP와 같은 조건) | 503 2092ms (= connect_timeout 2s 1회) | 약 80ms (차단기 2s), healthz 53ms db=down |
 # 주의: DB 행은 코드 수정과 접속 방식(DNS→IP)을 함께 바꿔 측정했다 — 두 요인의 기여도는 나누어 재지 않았다.
 # 기대 효과: 앞단 edge-nginx stale 폴백(P4)이 빨리 동작하도록, 백엔드 장애 시 API가 오래 붙잡지 않고 503/DB 폴백으로 즉시 응답한다.
+
+## 4. 배포 이미지 빌드·스캔 (커밋 4f45b04, push 전)
+# 기록: 2026-12-10T08:49Z (UTC). 작업 트리 app/ 변경 없음 확인 후 같은 커밋에서 빌드
+$ docker build --label org.opencontainers.image.revision=<커밋 전체 SHA> --label org.opencontainers.image.source=https://github.com/hyjunoh/patchstep -t hyjunoh/patchstep-api:4f45b04 app
+image id sha256:8040f2a6b1a5e139cb7bfdff2c6f5ac213d5ad207a4c0484b0f1d6de30049fcb / size 230,165,843 B / User 10001 / revision 라벨 = 4f45b048ea325435fe1dab31bbe593f09fe8a553
+$ docker save -o patchstep-api-4f45b04.tar hyjunoh/patchstep-api:4f45b04      # sha256 b328f1d0fa70801c835c54fb2cf5577cf8a7791d9b5a67014b0ef06fe8e80264
+$ docker run --rm -v <img>:/in:ro aquasec/trivy:0.76.1 image --input /in/patchstep-api-4f45b04.tar --scanners vuln --format json
+rc=0  WARN This OS version is no longer supported by the distribution family="debian" version="11.7"
+| 대상 | CRITICAL | HIGH | MEDIUM | LOW | UNKNOWN | 고정 버전 있음(C/H) |
+|---|---|---|---|---|---|---|
+| OS 패키지 (debian 11.7, EOSL) | 13 | 203 | 283 | 210 | 26 | 8 / 62 |
+| Python 패키지 | 0 | 3 | 7 | 2 | 0 | 0 / 3 |
+# Python 12건은 모두 기반 이미지 동봉 pip 23.1.2·setuptools 65.5.1·wheel 0.41.1(HIGH: setuptools CVE-2024-6345·CVE-2025-47273, wheel CVE-2026-24049).
+# 앱 의존성 5종(fastapi 0.166.0·uvicorn 0.55.0·PyMySQL 1.2.4·redis 8.2.0·prometheus-client 0.26.0)은 0건.
+# 판정: S5 '전' 상태로 의도한 취약 기반(python:3.11.4-slim-bullseye, P0 기준 스캔 CRITICAL 13·HIGH 206)을 그대로 운영 이미지에 사용.
+#       조치는 S5(security_patch_enabled=true, 새 기반 이미지)에서 수행하고 전후 수치를 비교한다.
+$ docker run --rm -v <img>:/in:ro aquasec/trivy:0.76.1 image --input /in/patchstep-api-4f45b04.tar --scanners secret --exit-code 1
+rc=0  (시크릿 0건)
+$ docker image inspect -f '{{range .Config.Env}}...' hyjunoh/patchstep-api:4f45b04   # 이름만
+PATH LANG GPG_KEY PYTHON_VERSION PYTHON_PIP_VERSION PYTHON_SETUPTOOLS_VERSION PYTHON_GET_PIP_URL PYTHON_GET_PIP_SHA256 PYTHONDONTWRITEBYTECODE PYTHONUNBUFFERED
+# 모두 공식 python 기반 이미지 값(GPG_KEY는 공개 서명 키 지문). DB_PASSWORD·SIGNING_KEY·DEPLOY_TOKEN은 이미지에 없고 런타임 Secret(patchstep-secret)으로만 주입.
+$ docker push hyjunoh/patchstep-api:4f45b04          # 사람 승인 후 (2026-12-10 17:5x KST)
+4f45b04: digest: sha256:8040f2a6b1a5e139cb7bfdff2c6f5ac213d5ad207a4c0484b0f1d6de30049fcb  rc=0 (8s)
+$ curl -I (익명 토큰) https://registry-1.docker.io/v2/hyjunoh/patchstep-api/manifests/4f45b04
+200, docker-content-digest = sha256:8040f2a6...49fcb (로컬 image id와 동일) → 클러스터는 imagePullSecret 없이 pull 가능
+
+## 5. 클러스터 배포 (D-05) — 워커 1대(control 2/4 + worker 2/4), 캐시·stale OFF(S1·S2 '전' 상태)
+# 순서(2026-12-10 KST): 사용자 별도 터미널 `bash scripts/create-app-secret.sh --from-tfvars`(값 미출력, 서버 측 apply)
+#   → Envoy Gateway → Helm 릴리스 → Gateway 리소스 → sync-endpoints. Claude 세션은 Secret 생성·조회가 권한 규칙으로 막혀 있어
+#   Secret 키 구성은 아래 5-2의 파드 내부 /healthz db=ok(DB 계정 인증 성공)로 간접 확인했다.
+$ helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.8.6 -n envoy-gateway-system --create-namespace --wait
+rc=0 (37s)  deployment/envoy-gateway 1/1 (docker.io/envoyproxy/gateway:v1.8.6), CRD 18종
+$ kubectl apply --dry-run=server -f k8s/gateway/envoyproxy.yaml -f k8s/gateway/gatewayclass.yaml
+envoyproxy.gateway.envoyproxy.io/patchstep-proxy created (server dry run) / gatewayclass ... created (server dry run)  rc=0
+$ helm install patchstep k8s/patchstep -n patchstep --set image.tag=4f45b04 --wait
+STATUS: deployed, REVISION: 1  rc=0 (22s)
+deployment.apps/patchstep-api 2/2  hyjunoh/patchstep-api:4f45b04
+deployment.apps/valkey        1/1  valkey/valkey:8.0-alpine
+service/mariadb ClusterIP 3306/TCP selector <none> / service/patchstep-api ClusterIP 8000/TCP / service/valkey ClusterIP 6379/TCP
+poddisruptionbudget.policy/patchstep-api-pdb  MIN AVAILABLE 1  ALLOWED DISRUPTIONS 1
+$ kubectl apply -f k8s/gateway/{envoyproxy,gatewayclass,gateway,httproute}.yaml
+created x4  rc=0
+$ kubectl wait --for=condition=Programmed gateway/patchstep-gw -n patchstep   → condition met
+$ kubectl -n envoy-gateway-system rollout status deploy/envoy-patchstep-gw    → successfully rolled out (2/2)
+GatewayClass patchstep-envoy Accepted=True / HTTPRoute patchstep-route Accepted=True ResolvedRefs=True
+$ kubectl -n envoy-gateway-system get svc (custom-columns)
+NAME                                    TYPE      ETP      PORTS  NODEPORTS  TARGET  PNAMES
+envoy-patchstep-patchstep-gw-af6ea3eb   NodePort  Cluster  80     30080      10080   http-80
+# StrategicMerge 패치(포트 병합 키 port=80)로 nodePort 30080 고정, externalTrafficPolicy=Cluster 확인
+$ bash scripts/sync-endpoints.sh --mode=workers
+단계 1 edge-nginx 성공 / 단계 2 db-mariadb 성공(ufw 22·3306·9100) / 단계 3 mariadb ep 성공(endpoints/mariadb created)
+단계 4 건너뜀(egress 미활성) / 단계 5 건너뜀(monitoring ns 없음)  rc=0 (6s)
+$ kubectl -n patchstep get svc mariadb / endpoints mariadb (포트 이름 대조)
+svc mysql:3306->3306 / ep mysql:3306   (이름 일치 — selector 없는 Service의 포트 매핑 조건)
+
+## 5-2. 요청 경로 검증 (edge-nginx → Envoy NodePort 30080 → patchstep-api → valkey / Service/mariadb → MariaDB)
+$ kubectl -n patchstep exec deploy/patchstep-api -- python -c "urlopen('http://127.0.0.1:8000/healthz')"
+200 {"status":"ok","db":"ok","valkey":"ok"}
+$ kubectl -n patchstep exec deploy/patchstep-api -- python -c "urlopen('http://127.0.0.1:8000/api/v1/worlds')"
+20 db
+# 실행: 2026-12-10T09:15:02Z (UTC) — <EDGE_IP>=edge-nginx, <CONTROL_1_IP>=control-1, <WORKER_1_IP>=worker-1
+
+$ curl -s -o /dev/null -w '%{http_code}' http://<EDGE_IP>/nginx-health
+200
+
+$ curl -si http://<EDGE_IP>/api/v1/manifest  (#1)
+HTTP/1.1 200 OK
+Server: nginx/1.24.0 (Ubuntu)
+Content-Type: application/json
+{"latest_version":"1.1.0","files":[{"patch_version":"1.0.0","file_name":"patchstep-client-1.0.0.pak","sha256":"ef3bb41a7ca9c1c4c7c25d8dfff1f6e6b5e2ec9982d0e8721253107984ecfde6"},{"patch_version":"1.0.1","file_name":"patc
+
+$ curl -si http://<EDGE_IP>/api/v1/manifest  (#2)
+HTTP/1.1 200 OK
+Server: nginx/1.24.0 (Ubuntu)
+Content-Type: application/json
+{"latest_version":"1.1.0","files":[{"patch_version":"1.0.0","file_name":"patchstep-client-1.0.0.pak","sha256":"ef3bb41a7ca9c1c4c7c25d8dfff1f6e6b5e2ec9982d0e8721253107984ecfde6"},{"patch_version":"1.0.1","file_name":"patc
+
+$ curl -si http://<EDGE_IP>/api/v1/manifest  (#3)
+HTTP/1.1 200 OK
+Server: nginx/1.24.0 (Ubuntu)
+Content-Type: application/json
+{"latest_version":"1.1.0","files":[{"patch_version":"1.0.0","file_name":"patchstep-client-1.0.0.pak","sha256":"ef3bb41a7ca9c1c4c7c25d8dfff1f6e6b5e2ec9982d0e8721253107984ecfde6"},{"patch_version":"1.0.1","file_name":"patc
+
+$ curl -si http://<EDGE_IP>/api/v1/worlds  (#1)
+HTTP/1.1 200 OK
+worlds 20 cache_source valkey
+
+$ curl -si http://<EDGE_IP>/api/v1/worlds  (#2)
+HTTP/1.1 200 OK
+worlds 20 cache_source valkey
+
+$ curl -si http://<EDGE_IP>/healthz
+HTTP/1.1 200 OK
+{"status":"ok","db":"ok","valkey":"ok"}
+
+$ curl -s http://<EDGE_IP>/metrics | grep patchstep_ (요약)
+HTTP 200
+patchstep_http_requests_total{method="GET",route="/api/v1/manifest",status="200"} 2.0
+patchstep_cache_requests_total{key="worlds:all",result="miss"} 1.0
+patchstep_cache_requests_total{key="manifest:latest",result="miss"} 1.0
+patchstep_cache_requests_total{key="manifest:latest",result="hit"} 1.0
+patchstep_cache_requests_total{key="worlds:all",result="hit"} 2.0
+patchstep_db_errors_total 0.0
+patchstep_fault_active 0.0
+# (참고) /metrics는 replicas 2 중 한 파드의 값 — 엣지·Envoy가 파드를 번갈아 고르므로 카운터는 파드별
+
+$ curl -sI http://<CONTROL_1_IP>:30080/healthz
+HTTP/1.1 405 Method Not Allowed
+
+$ curl -sI http://<WORKER_1_IP>:30080/healthz
+HTTP/1.1 405 Method Not Allowed
+
+$ curl -s -o /dev/null -w '%{http_code}' http://<EDGE_IP>/fault_injection -X POST (외부 노출 여부)
+404
+
+$ curl -s -o /dev/null -w '%{http_code}' http://<EDGE_IP>/docs
+404
+# HEAD 요청(curl -sI)은 앱의 GET 전용 라우트가 405로 거부했다(요청은 앱까지 도달) — NodePort 확인은 GET으로 다시 측정(아래).
+# manifest 본문은 220자에서 잘라 cache_source가 보이지 않아 JSON 요약으로 다시 측정(아래).
+# 실행: 2026-12-10T09:15:36Z (UTC)
+$ curl -s http://<EDGE_IP>/api/v1/manifest  (#1, JSON 요약)
+latest 1.1.0 files 3 signature_len 64 cache_source db
+$ curl -s http://<EDGE_IP>/api/v1/manifest  (#2, JSON 요약)
+latest 1.1.0 files 3 signature_len 64 cache_source valkey
+$ curl -sI http://<EDGE_IP>/api/v1/manifest | grep -i x-cache-status
+0
+$ curl -s -o /dev/null -w '%{http_code}' http://<CONTROL_1_IP>:30080/healthz   # GET
+200
+$ curl -s -o /dev/null -w '%{http_code}' http://<WORKER_1_IP>:30080/healthz    # GET
+200
+$ curl -s -o /dev/null -w '%{http_code}' http://<CONTROL_1_IP>:30080/nope       # HTTPRoute 밖 경로
+404
+# X-Cache-Status: 템플릿은 `add_header X-Cache-Status $upstream_cache_status always;`를 항상 두지만, cache_enabled=false라 변수가 비어
+#   Nginx가 헤더를 생략한다(0건 = 엣지 L1 캐시 미사용 상태의 정상 동작). S2 '후'(cache_enabled=true)에서 MISS/HIT로 재확인한다.
+# 캐시 계층 확인: 응답 앱 필드 cache_source db → valkey, /metrics patchstep_cache_requests_total hit/miss 카운터 증가.
+# 외부 미노출: /fault_injection·/docs 404(HTTPRoute에 없는 경로), HTTPRoute 밖 경로 NodePort 404.
+# 참고: 응답 헤더 Server: nginx/1.24.0 (Ubuntu) — 버전 노출은 S5(security_patch_enabled, server_tokens off) 대상.
+
+## 5-3. 도식 4종 ↔ 실제 이름 대조 (terraform state list, kubectl get -A)
+| 도식 노드 (REPORT 2-1·3-1~3-3) | 실제 이름 | 상태 |
+|---|---|---|
+| module.edge_nginx.cloudstack_instance.vm (edge-nginx) | module.edge_nginx.cloudstack_instance.vm + module.edge_nginx.terraform_data.edge_config_apply | 일치 |
+| module.db_mariadb.cloudstack_instance.vm (db-mariadb) | module.db_mariadb.cloudstack_instance.vm + module.db_mariadb.terraform_data.db_firewall_policy | 일치 |
+| cloudstack_kubernetes_cluster.patchstep_cks | module.cks.cloudstack_kubernetes_cluster.patchstep_cks (+ module.cks.cloudstack_ssh_keypair.patchstep) | 일치(도식은 module 접두어 생략) |
+| control-1 / worker-1 | k8s-patchstep-control-… / k8s-patchstep-node-… (CKS 자동 이름, 2대 Ready v1.32.5) | 일치(별칭) |
+| worker-2 (S1 1→2) | 없음 | P2 S1-1 '후'에 생성 예정 |
+| Gateway/patchstep-gw, HTTPRoute/patchstep-route | patchstep/Gateway patchstep-gw, patchstep/HTTPRoute patchstep-route (+ GatewayClass patchstep-envoy, EnvoyProxy patchstep-proxy) | 일치 |
+| Deployment/envoy-patchstep-gw #1·#2 (NodePort 30080) | envoy-gateway-system/Deployment envoy-patchstep-gw 2/2 + Service envoy-patchstep-patchstep-gw-af6ea3eb (자동 이름) | 일치(현재 2개 모두 worker-1, 분산은 S1 후) |
+| Deployment/patchstep-api, PDB/patchstep-api-pdb | patchstep/Deployment patchstep-api 2/2, PodDisruptionBudget patchstep-api-pdb | 일치 |
+| HPA/patchstep-api-hpa | 없음(hpa.enabled=false) | S2 '후' 활성 예정 |
+| Deployment/valkey, Service/valkey:6379 | patchstep/Deployment valkey 1/1, Service valkey 6379 | 일치 |
+| (도식에 없음) | patchstep/Service mariadb(selector 없음) + Endpoints mariadb(sync-endpoints.sh 단계 3) | **불일치 → REPORT 2-1·3-1에 노드 추가** |
+| (도식에 없음) | envoy-gateway-system/Deployment envoy-gateway (Envoy Gateway 제어부) | 도식 보완 대상(제어부) |
+| kube-prometheus-stack, Deployment/metrics-server, Argo CD | 없음 | P2 후반(kps·metrics-server), P3(Argo CD) |
+| (도식에 없음) | kubernetes-dashboard ns (CKS 기본 애드온) | 플랫폼 기본 — 도식 범위 밖 |
+
+## 6. 관측 기반 — kube-prometheus-stack 94.6.0 · metrics-server 3.13.1 (워커 2대 전환 후)
+# 값 파일: k8s/observability/kps-values.yaml, metrics-server-values.yaml (Claude 작성, 사람 diff 확인)
+# Grafana 관리자: 사용자가 별도 터미널에서 `bash scripts/create-grafana-secret.sh`(값 미출력, 서버 측 apply) → Secret/grafana-admin
+$ helm template kps ... -f k8s/observability/kps-values.yaml   (설치 전 렌더링 점검)
+nodeSelector role=core-ops: Deployment kps-grafana·kps-kube-state-metrics·operator, Alertmanager, Prometheus / NodePort 30030·30090·30093
+Grafana GF_SECURITY_ADMIN_USER/PASSWORD ← secretKeyRef grafana-admin, 차트 기본 비밀번호 문자열 'prom-operator' 0건, Prometheus retention "2d"
+$ openssl s_client -connect <WORKER_2_IP>:10250 | openssl x509 -noout -issuer -subject
+issuer=CN=k8s-patchstep-node-…1881-ca@1796895124 / subject=CN=k8s-patchstep-node-…1881@1796895124
+# kubelet 서빙 인증서가 클러스터 CA가 아닌 노드 자체 CA로 발급 → metrics-server에 --kubelet-insecure-tls(미지원 예외, 사유는 값 파일 주석)
+$ helm install kps prometheus-community/kube-prometheus-stack --version 94.6.0 -n monitoring -f k8s/observability/kps-values.yaml --wait
+STATUS: deployed, REVISION: 1  rc=0 (120s)
+alertmanager-…-0, kps-grafana, operator, kube-state-metrics, prometheus-…-0 → 모두 worker-1(core-ops) / node-exporter DaemonSet 3노드
+$ helm install metrics-server metrics-server/metrics-server --version 3.13.1 -n kube-system -f k8s/observability/metrics-server-values.yaml --wait
+STATUS: deployed, REVISION: 1  rc=0 (29s), 파드 worker-2(workload), APIService v1beta1.metrics.k8s.io True, kubectl top nodes 정상
+$ bash scripts/sync-endpoints.sh --mode=workers
+단계 5 monitoring ep 성공 (edge <IP>:9100, db <IP>:9100) → Service·Endpoints edge-nginx-node·db-mariadb-node  rc=0 (7s)
+$ k8s/patchstep/values.yaml serviceMonitor.enabled false → true, helm upgrade patchstep (REVISION 3) → ServiceMonitor/patchstep-api 생성
+$ curl http://<WORKER_1_IP>:30090/api/v1/targets?state=active  (job별 health)
+apiserver up1 / coredns up2 / db-mariadb-node up1 / edge-nginx-node up1 / kps-grafana up1 / alertmanager up2 / operator up1 /
+prometheus up2 / kube-state-metrics up1 / kubelet up9 / node-exporter up3 / patchstep-api up2(ServiceMonitor 생성 약 45초 뒤 반영) — down 0
+$ PromQL sum by (route)(patchstep_http_requests_total) → /healthz 1791, /api/v1/manifest 301
+$ PromQL sum by (result)(patchstep_cache_requests_total) → hit 289, miss 12
+$ curl :30030/api/health 200 / :30093/-/ready 200
+
+## 6-2. 메모리 점검 (상한 85%)
+# 실행: 2026-12-10T11:16:25Z (UTC)
+$ PromQL: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+  db-mariadb-patchstep                           19.2%  (job=db-mariadb-node)
+  edge-nginx-patchstep                           15.5%  (job=edge-nginx-node)
+  k8s-patchstep-control-1a25edb0523              44.6%  (job=node-exporter)
+  k8s-patchstep-node-1a25edb99b9                 39.0%  (job=node-exporter)
+  k8s-patchstep-node-1a25f4a1881                 16.0%  (job=node-exporter)
+$ kubectl top nodes
+  k8s-patchstep-control-1a25edb0523        cpu 264m(13%) mem 2040Mi(53%)
+  k8s-patchstep-node-1a25edb99b9           cpu 124m(6%) mem 2088Mi(54%)
+  k8s-patchstep-node-1a25f4a1881           cpu 81m(4%) mem 887Mi(23%)
+$ kubectl describe nodes | Allocated resources (requests/limits)
+  k8s-patchstep-control-1a25edb0523        cpu req 1110m(55%) lim 0(0%)  memory req 264Mi(6%) lim 340Mi(8%)  
+  k8s-patchstep-node-1a25edb99b9           cpu req 820m(41%) lim 1200m(60%)  memory req 1304Mi(34%) lim 3232Mi(84%)  
+  k8s-patchstep-node-1a25f4a1881           cpu req 520m(26%) lim 1(50%)  memory req 376Mi(9%) lim 640Mi(16%)  
+# 판정: 모든 노드 사용률 85% 미만(최대 control 44.6% MemAvailable 기준 / kubectl top 54%) → U-03-5 대안 불필요.
+# 주의: worker-1 limits 합계 3232Mi(할당 가능량의 84%) — 동시에 상한까지 쓰면 압박. P3 Argo CD 배치 때 worker-1 여유를 다시 확인한다.

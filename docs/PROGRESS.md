@@ -19,7 +19,7 @@
 ## 단계 체크리스트
 - [x] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — 2026-12-10 14:30 KST 종료, 증거 커밋 41550bf push
 - [x] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) — 2026-12-10 17:05 KST 종료, 커밋 aa6b569 push → ★ 컷 1(항상 정지) 보고·대기
-- [ ] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) → ★ 컷 2(항상 정지)
+- [ ] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) → ★ 컷 2(항상 정지) — D-05·D-06 증명 완료, 커밋·push 대기
 - [ ] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) → ★ 컷 3 전반(조건부)
 - [ ] P4-상 S2 + S1 잔여·AIOps (D-10, D-07) → ★ 컷 3 후반(조건부)
 - [ ] P4-하 S4 + S5 (D-12, D-13)
@@ -60,10 +60,14 @@
 - [x] ① 앱·Dockerfile·Gateway 4종·Helm 차트 초안(Gemini 006, 542.8초, 20파일) + `scripts/create-app-secret.sh`(Claude) + `scripts/sync-endpoints.sh` 3단계를 `Endpoints/mariadb`만 적용하도록 수정(Service는 차트 소유)
 - [x] ② Claude 검증(사전 결정 4로 diff 확인 위임): 정적 검사 8종 rc=0·`helm lint`/`template`(태그 미지정·latest 거부)·trivy(app·gateway 0건, 차트 렌더링 KSV-0125 MEDIUM 2건 = Docker Hub 사용으로 미조치·사유 기록) → 정독·로컬 시험에서 Gemini 초안 오류 5건 수정(fault all 거짓 성공·Valkey UID 999·namespace 누락·selector 들여쓰기·장애 시 장시간 대기) → Claude 차단기 보완 후 남은 첫 요청 지연 2건 수정(redis-py 재시도 9.9s→0.61s, DB 이중 재연결 8.0s→2.09s)
 - [x] ③ `tests/app-local-test.sh`(Claude, 스키마는 DB cloud-init 템플릿에서 추출) 기능 8·장애 3·로그 비밀 노출 0 → `evidence/P2-service-verify.txt` 1~3절, `ai-log.md` P2 2건
-- [ ] ④ P2 코드 커밋 승인 → 이미지 `hyjunoh/patchstep-api:<커밋 SHA>` 빌드·`trivy image`(로컬 tar) → Docker Hub push 승인
-- [ ] ⑤ 사용자 `bash scripts/create-app-secret.sh --from-tfvars`(별도 터미널) → Envoy Gateway v1.8.6 설치 → `helm install patchstep` + `k8s/gateway/` 적용 → `sync-endpoints.sh --mode=workers` → D-05 확인(엣지 경유 200·`X-Cache-Status`·`cache_source`·NodePort 30080)
-- [ ] ⑥ S1-1 전 측정(s1-pin, 워커 정지 승인) → `worker_size` 1→2(plan `~ update in-place` 확인, apply 승인) → 후 측정 → `--mode=workers` 복원
-- [ ] ⑦ kps(사용자 Grafana Secret)·metrics-server 설치, 메모리 85% 확인 → 증거·REPORT·PROGRESS·ai-log → 커밋·push 승인 → ★ 컷 2
+- [x] ④ P2 코드 커밋 `4f45b04`(로컬, 미push) → 이미지 `hyjunoh/patchstep-api:4f45b04` 빌드·`trivy image`(OS C13·H203 = S5 '전' 의도, 앱 의존성 0, 시크릿 0) → Docker Hub push(digest `sha256:8040f2a6…49fcb`, 익명 pull 200) — 증거 4절
+- [x] ⑤ 사용자 Secret 생성(서버 측 apply로 수정 후 실행) → Envoy Gateway v1.8.6 → `helm install patchstep`(4f45b04) → Gateway 4종 → `sync-endpoints --mode=workers` → D-05: 엣지 경유 manifest·worlds·healthz·metrics 200, cache_source db→valkey, NodePort 30080·Cluster, control·worker :30080 GET 200(HEAD는 405), `X-Cache-Status`는 cache OFF라 미출력(정상) — 도식 불일치 1건(`Service/mariadb` 누락) REPORT 수정 예정. 증거 5절
+- [x] ⑥-a S1-1 전 측정: worker-1 Stop/Start → 전체 중단 246.5초(213/213 실패), 주입→복구 264.1초 (`curl-before.log`, timeline)
+- [x] ⑥-b `worker_size` 1→2: 사람 diff → plan `~ update in-place`(size 1→2, 0/1/0)·Conftest 9/9 → apply 승인(136초) → IP 불변·drift 0 → s1-pin 재실행(upstream 해시 동일) → role 라벨 → 분산 실패 발견·수정(`matchLabelKeys`·`nodeTaintsPolicy`, helm REVISION 2) → API·Envoy 워커별 1개
+- [x] ⑥-c S1-1 후 측정(worker-2 Stop/Start 승인): 감지→회복 **46.2초**(목표 ≤ 90초), 실패 18/27건, NodeNotReady 시각 = 회복 시각, 축출 전 복구(취소 이벤트) → `--mode=workers` 복원(upstream 2대) — `evidence/S1-node-failover.txt` 5~7절
+- [x] ⑦ kps 값·metrics-server 값·`create-grafana-secret.sh`(Claude) → 사람 diff → 사용자 Grafana Secret → kps 94.6.0(120초)·metrics-server 3.13.1(29초, kubelet 인증서 노드 자체 CA 확인 → `--kubelet-insecure-tls`) → sync 단계 5 → 차트 `serviceMonitor.enabled=true`(REVISION 3) → 수집 12잡 up, 메모리 최대 44.6% — 증거 6절
+- [x] ⑧ REPORT: 도식 2-1·3-1에 `Service/mariadb`+`Endpoints/mariadb`·Envoy Gateway 제어부 추가, 식별자 표 보완, SPOF 워커 행 실측 반영, 5-1·5-2 신규
+- [ ] ⑨ 커밋·push 승인 → ★ 컷 2(항상 정지)
 
 ## 열린 문제
 - **`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴(P3 전 결정)**: `.gitignore`에는 `!scripts/make-kubeconfig.sh` 예외를 추가함. 그러나 `.claude/settings.json`의 `Read(**/*kubeconfig*)`·`Bash(cat *kubeconfig*)` deny 때문에 Claude가 이 스크립트를 Read/Edit할 수 없고, Gemini 훅도 막는다. 선택지: (a) 이름을 `scripts/make-ai-reader-config.sh`로 바꾸기(권장, deny 유지) (b) 이름 유지 + Bash `sed`로만 편집.

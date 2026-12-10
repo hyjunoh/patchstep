@@ -17,6 +17,10 @@ spec:
             - maxSkew: 1
               topologyKey: kubernetes.io/hostname
               whenUnsatisfiable: ScheduleAnyway
+              # 롤링 업데이트 중 이전 리비전 파드 제외, taint 노드(control-plane·NotReady) 제외
+              matchLabelKeys:
+                - pod-template-hash
+              nodeTaintsPolicy: Honor
               labelSelector:
                 matchLabels:
                   gateway.envoyproxy.io/owning-gateway-name: patchstep-gw

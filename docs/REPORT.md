@@ -6,7 +6,7 @@
 | 작성자 | `{{STUDENT_ID}}` `{{NAME}}` |
 | 공개 저장소 | `{{GITHUB_REPO_URL}}` |
 | 컨테이너 이미지 | `{{DH_USER}}/patchstep-api:<COMMIT_SHA>` |
-| 작성 상태 | **P1 완료분 — 1~3장 설계, 4장 Terraform 구현·P1 배포 실측** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 실측값은 P2~P5 수행 후 5~7장에 반영 예정. 4장의 실측은 P1 인프라 배포·단일 경로 확인 범위에 한함) |
+| 작성 상태 | **P2 완료분 — 1~3장 설계, 4장 Terraform 구현·P1 배포 실측, 5장 5-1~5-2(서비스 경로·관측 기반, S1-1 워커 급정지 전후 실측)** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 나머지 실측값은 P3~P5 수행 후 5~7장에 반영 예정) |
 
 ---
 
@@ -40,6 +40,8 @@
   - [4-7. P1 초기 배포 기록과 교훈](#4-7-p1-초기-배포-기록과-교훈)
   - [4-8. 전체 재생성 재현 시험 (P5)](#4-8-전체-재생성-재현-시험-p5)
 - [5. 부하·페일오버·SLO·RPO/RTO 측정](#5-부하페일오버slorporto-측정)
+  - [5-1. 서비스 경로·관측 기반 동작 확인 (D-05)](#5-1-서비스-경로관측-기반-동작-확인-d-05)
+  - [5-2. S1-1 워커 노드 급정지 — `worker_size` 1→2 전후 (D-06)](#5-2-s1-1-워커-노드-급정지--worker_size-12-전후-d-06)
 - [6. 시나리오 4종(S1·S2·S4·S5)·AI 활용](#6-시나리오-4종s1s2s4s5ai-활용)
 - [7. 비용·상용화·회고](#7-비용상용화회고)
 
@@ -201,12 +203,14 @@ flowchart LR
         Valkey["Deployment/valkey\n(Service/valkey:6379, L2 캐시)"]
         KPS["kube-prometheus-stack\n(Prometheus 30090 · Grafana 30030 · Alertmanager 30093)"]
         Argo["Argo CD (argocd ns, patchstep-app Pull)"]
+        EGC["Deployment/envoy-gateway (Envoy Gateway 제어부)"]
       end
       subgraph W2["worker-2 (Medium 2/4, role=workload, S1 1→2)"]
         EG2["Deployment/envoy-patchstep-gw #2\n(NodePort 30080)"]
         API2["Deployment/patchstep-api #2~4\n(HPA/patchstep-api-hpa)"]
         MS["Deployment/metrics-server"]
       end
+      SvcDB["Service/mariadb (selector 없음)\n+ Endpoints/mariadb ← sync-endpoints.sh"]
     end
 
     DBVM["module.db_mariadb.cloudstack_instance.vm\n(db-mariadb, Small 1/2, MariaDB 원장·ufw 3306)"]
@@ -219,8 +223,11 @@ flowchart LR
   EG2 -->|"HTTPRoute/patchstep-route"| API2
   API1 -->|"TCP 6379"| Valkey
   API2 -->|"TCP 6379"| Valkey
-  API1 -->|"TCP 3306"| DBVM
-  API2 -->|"TCP 3306"| DBVM
+  API1 -->|"TCP 3306"| SvcDB
+  API2 -->|"TCP 3306"| SvcDB
+  SvcDB -->|"TCP 3306 (Endpoints = DB VM IP)"| DBVM
+  EGC -.->|"xDS 설정"| EG1
+  EGC -.->|"xDS 설정"| EG2
   Argo -->|"HTTPS 443 Pull"| GH
   Argo -->|"Reconcile"| API1
   Argo -->|"Reconcile"| API2
@@ -235,8 +242,8 @@ flowchart LR
 
 | 구분 | 확정 리소스·식별자 | 비고 |
 |---|---|---|
-| Terraform 리소스 | `module.cks.cloudstack_ssh_keypair.patchstep`, `module.cks.cloudstack_kubernetes_cluster.patchstep_cks`, `module.edge_nginx.cloudstack_instance.vm`, `module.edge_nginx.terraform_data.edge_config_apply`, `module.db_mariadb.cloudstack_instance.vm` | `edge-nginx` 인스턴스는 `ignore_changes = [user_data]` 고정 |
-| K8s 워크로드·게이트웨이 | `patchstep` ns, `Deployment/patchstep-api`, `PDB/patchstep-api-pdb`, `HPA/patchstep-api-hpa`, `Deployment/valkey`, `Service/mariadb` + `Endpoints/mariadb`, `Gateway/patchstep-gw`, `HTTPRoute/patchstep-route`, `Deployment/envoy-patchstep-gw` | Envoy Proxy replicas 2 노드 분산 |
+| Terraform 리소스 | `module.cks.cloudstack_ssh_keypair.patchstep`, `module.cks.cloudstack_kubernetes_cluster.patchstep_cks`, `module.edge_nginx.cloudstack_instance.vm`, `module.edge_nginx.terraform_data.edge_config_apply`, `module.db_mariadb.cloudstack_instance.vm`, `module.db_mariadb.terraform_data.db_firewall_policy` | `edge-nginx` 인스턴스는 `ignore_changes = [user_data]` 고정 (P2 `terraform state list`와 대조 완료) |
+| K8s 워크로드·게이트웨이 | `patchstep` ns, `Deployment/patchstep-api`, `PDB/patchstep-api-pdb`, `HPA/patchstep-api-hpa`, `Deployment/valkey`, `Service/mariadb` + `Endpoints/mariadb`, `Gateway/patchstep-gw`, `HTTPRoute/patchstep-route`, `GatewayClass/patchstep-envoy`, `EnvoyProxy/patchstep-proxy`, `Deployment/envoy-patchstep-gw`, `Deployment/envoy-gateway`(제어부) | Envoy Proxy replicas 2 노드 분산. Envoy NodePort Service 이름은 Envoy Gateway 자동 생성(`envoy-patchstep-patchstep-gw-<hash>`) |
 | Helm·GitOps·보안 | Helm 릴리스 `patchstep`(`-n patchstep`), Argo CD `Application/patchstep-app`(`-n argocd`, 경로 `k8s/patchstep`), `NetworkPolicy/patchstep-egress-allow`, `NetworkPolicy/patchstep-egress-db`, `Secret/patchstep-secret`, `ServiceAccount/ai-reader` | egress 2정책은 S4에서 최초 적용 |
 | Prometheus 알림 | `PatchstepAvailabilityBurnRateHigh`, `PatchstepMariaDBHostDown`, `PatchstepEgressSpike` | DB 소실 알림 `up{job="db-mariadb-node"} == 0`, `for: 30s` |
 
@@ -353,8 +360,8 @@ P0 단계에서 Solid Cloud 콘솔의 실제 계정 한도(**인스턴스 8대 �
 | 구성요소 | SPOF 여부 | 제거 방법 | 남는 위험·보완책 |
 |---|---|---|---|
 | `Deployment/patchstep-api` | **아니오 (제거됨)** | replicas 2 이상 + `topologySpreadConstraints`(노드 분산) + `PDB/patchstep-api-pdb`(`minAvailable: 1`) + `HPA/patchstep-api-hpa`(2~4) | 동시 2노드 장애 시 중단(워커 2대 한계) → Terraform 재생성으로 복구 |
-| `Deployment/envoy-patchstep-gw` (Envoy Proxy) | **아니오 (제거됨)** | `EnvoyProxy` CRD로 replicas 2 + 노드 분산(`worker-1`, `worker-2` 각 1개 배치) | 동시 2노드 장애 시 중단 → NodePort 다중 경로 및 Terraform 재생성 |
-| **CKS 워커 노드** | **초기 예 → S1 후 아니오 (제거됨)** | S1 Terraform `.tf` 코드 변경(`worker_size 1 → 2` in-place apply)으로 워커 노드 이중화 | 워커 1대 급정지 후 NotReady 감지까지 약 57초간(`W14-lab p12` 참고) 일부 요청 실패 가능 → Nginx `stale` 폴백 및 5분 축출 전 VM 복구 |
+| `Deployment/envoy-patchstep-gw` (Envoy Proxy) | **아니오 (제거됨)** | `EnvoyProxy` CRD로 replicas 2 + 노드 분산(`worker-1`, `worker-2` 각 1개 배치, 롤링 중 쏠림 방지 `matchLabelKeys: [pod-template-hash]`) | 동시 2노드 장애 시 중단 → NodePort 다중 경로 및 Terraform 재생성 |
+| **CKS 워커 노드** | **초기 예 → S1 후 아니오 (제거됨)** | S1 Terraform `.tf` 코드 변경(`worker_size 1 → 2` in-place apply)으로 워커 노드 이중화 | **실측(5-2):** 워커 1대 급정지 시 첫 실패부터 NotReady 판정까지 46.2초간 일부 요청 실패(27건 중 18건) 후 자동 우회 — 개선 전(워커 1대) 전체 중단 246.5초 대비 −81% → 남은 46초는 S1-3 Nginx `stale` 폴백으로 줄이고, 5분 축출 전 VM 복구 |
 | **CKS 컨트롤 플레인 (`control-1`)** | **예 (잔존 SPOF)** | 한도 8/16 여유 0 및 CKS 단일 컨트롤 플레인(`control_nodes_size = 1`) 제약으로 다중화 불가 | 정지 시 API 서버·스케줄러·신규 배포·Argo CD 동기화 중단(기존 실행 파드 데이터 플레인은 일시 유지) → Git 선언적 단일 출처 유지 + Terraform 재생성 |
 | **앞단 Nginx VM (`edge-nginx`)** | **예 (잔존 SPOF)** | 한도 8/16 여유 0으로 2대 Keepalived VRRP 이중화 불가 | VM 장애 시 런처 진입점 전체 중단 → 스테이트리스 `cloud-init.tftpl` + `terraform_data.edge_config_apply`로 빠른 재생성(예상 약 1~2분, 미측정) + 비상 시 VPN 내부 NodePort(`http://{{NODE_IP}}:30080`) 직접 우회 절차 문서화 |
 | **MariaDB 원장 VM (`db-mariadb`)** | **예 (잔존 SPOF)** | 한도 8/16 여유 0으로 Primary-Replica 이중화 불가 | VM 소실 시 매니페스트 쓰기 중단 및 마지막 백업 이후 데이터 손실 위험 → 본인 PC 5분 주기 오프사이트 `backup.sh` + `restore.sh` + `expunge = true` 재생성 + `Endpoints/mariadb` 즉시 갱신(목표 RPO ≤ 5분, RTO ≤ 10분) + S2에서 켠 Nginx 캐시와 S1에서 켠 `stale`이 DB 소실 시 읽기를 일시 방어 |
@@ -377,6 +384,7 @@ sequenceDiagram
   participant GW as Gateway/patchstep-gw (Envoy NodePort 30080)
   participant API as Deployment/patchstep-api (replicas 2~4)
   participant Cache as Deployment/valkey (L2 캐시 30s)
+  participant SvcDB as Service/mariadb (selector 없음, Endpoints/mariadb)
   participant DB as db-mariadb VM (MariaDB 원장)
 
   Launcher->>Edge: GET /api/v1/manifest
@@ -392,7 +400,8 @@ sequenceDiagram
       alt L2 캐시 HIT
         Cache-->>API: JSON 반환
       else L2 캐시 MISS 또는 Valkey 일시 장애(폴백)
-        API->>DB: SELECT patch_version, sha256_hash FROM patchstep.manifests
+        API->>SvcDB: SELECT patch_version, sha256_hash FROM patchstep.manifests (mariadb:3306)
+        SvcDB->>DB: TCP 3306 전달 (Endpoints = DB VM IP, sync-endpoints.sh 갱신)
         DB-->>API: 원장 행 반환
         API-->>Cache: SETEX manifest:latest 30s (가능 시)
       end
@@ -696,7 +705,39 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 
 ## 5. 부하·페일오버·SLO·RPO/RTO 측정
 
-(P2~P4에서 작성 예정)
+> 5-1·5-2는 P2 실측(2026-12-10). 부하(S2)·SLO·RPO/RTO 절은 P3~P4에서 추가한다.
+
+### 5-1. 서비스 경로·관측 기반 동작 확인 (D-05)
+
+근거: `evidence/P2-service-verify.txt` 1~6절.
+
+| 확인 항목 | 결과 |
+|---|---|
+| 배포 전 로컬 시험 (`tests/app-local-test.sh`, 더미 DB·Valkey) | 기능 8항목·장애 3항목 통과, 컨테이너 로그에 더미 시크릿 노출 0건 |
+| 의존성 장애 시 첫 응답 (로컬) | Valkey 장애 9,925 ms → **614 ms**(redis-py 기본 재시도 끔) / DB 장애 8,036 ms → **2,092 ms**(재연결 1회) 후 이어지는 요청은 회로 차단기로 약 80~130 ms |
+| 이미지 | `hyjunoh/patchstep-api:4f45b04`(커밋 SHA 태그, User 10001) — `trivy image` OS CRITICAL 13·HIGH 203(S5 '전' 의도), 앱 의존성 0건, 시크릿 0건 |
+| 전체 경로 `edge-nginx → Envoy NodePort 30080 → patchstep-api → valkey / Service/mariadb → MariaDB` | `/api/v1/manifest`·`/api/v1/worlds`·`/healthz`·`/metrics` 모두 200, `cache_source` db → valkey 전환, `/fault_injection`·`/docs`는 외부 404 |
+| Envoy Service | `type=NodePort`, `externalTrafficPolicy=Cluster`, 80 → nodePort 30080 → 10080, 프록시 2/2 |
+| `X-Cache-Status` | 미출력 — S2 '전' 상태(`cache_enabled=false`)라 `$upstream_cache_status`가 비어 Nginx가 헤더를 생략(정상). S2 '후'에 MISS/HIT 확인 |
+| 관측 기반 | kube-prometheus-stack 94.6.0(worker-1)·metrics-server 3.13.1(worker-2) — Prometheus 수집 대상 12개 잡 모두 up(VM node-exporter 2대·앱 ServiceMonitor 2파드 포함) |
+| 메모리 (상한 85%) | control 44.6% · worker-1 39.0% · worker-2 16.0% · edge 15.5% · DB 19.2% (`node_memory_MemAvailable_bytes` 기준) |
+
+### 5-2. S1-1 워커 노드 급정지 — `worker_size` 1→2 전후 (D-06)
+
+근거: `evidence/S1-node-failover.txt`, `scenarios/S1-outage/curl-before.log`·`curl-after.log`·`timeline.csv`.
+
+**측정 방법**: 본인 PC에서 1초 주기 `curl`(`--max-time 2`)로 `GET /api/v1/manifest`를 호출하면서 콘솔에서 워커 VM을 Stop했다가 약 2분 30초~3분 뒤 Start했다. 개선 전후 모두 진입점을 `control-1:30080` 한 곳으로 고정(`sync-endpoints.sh --mode=s1-pin`, upstream 파일 해시 동일)하고 캐시·stale을 끈 상태에서 쟀다. 개선은 `.tf`의 `worker_size` 기본값 1 → 2 변경이며, plan은 `~ update in-place`(`size 1 -> 2`, 0 add / 1 change / 0 destroy)였다.
+
+| 항목 | 개선 전 (워커 1대, worker-1 정지) | 개선 후 (워커 2대, worker-2 정지) |
+|---|---|---|
+| 첫 실패 → 정상 응답 회복 | 246.5초 (VM Start 후 59.1초에 회복) | **46.2초** (VM이 꺼진 채 회복, 목표 ≤ 90초) |
+| 장애 구간 실패 요청 | 213건 / 213건 (000 23·502 190) | 18건 / 27건 (000 17·503 1) |
+| 회복 조건 | VM 재시작(사람 조치) | 노드 NotReady 판정 → 엔드포인트 자동 제외 |
+| 첫 실패 → NodeNotReady | 48초 | 46초 |
+
+**해석**: 워커가 1대일 때는 API·Envoy·Valkey가 모두 한 VM에 있어 그 VM이 서비스 전체의 SPOF였다. 워커 2대로 늘리고 API·Envoy를 노드별 1개씩 배치하자, 정지한 노드가 NotReady로 판정되는 순간(10:24:35Z, curl 연속 200 시작과 같은 초) 남은 노드의 파드만 응답해 사람 조치 없이 회복됐다. 남은 46초의 부분 실패는 쿠버네티스 노드 감시 유예 시간에 묶여 있으며, S1-3(Nginx `stale`·`max_fails=1 fail_timeout=5s`)에서 줄인다.
+
+**측정 중 발견한 문제**: 워커를 늘린 뒤 `rollout restart`를 하자 API 2개·Envoy 2개가 모두 새 worker-2에 몰렸다. 분산 규칙(`ScheduleAnyway`)이 롤링 중 남아 있던 이전 버전 파드까지 세었기 때문이며, `matchLabelKeys: [pod-template-hash]`와 `nodeTaintsPolicy: Honor`를 추가해 측정 전에 바로잡았다(그대로 쟀다면 개선 효과가 없는 것으로 측정됐을 것이다, `ai-log.md` P2).
 
 ## 6. 시나리오 4종(S1·S2·S4·S5)·AI 활용
 

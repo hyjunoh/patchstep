@@ -1,0 +1,128 @@
+# kube-prometheus-stack 94.6.0 (Prometheus Operator v0.95.2) — Patchstep 관측 기반
+# 출처: 강의 자산 ../lab1/week13-sre/helm/kps-values.yaml을 기반으로 다음을 바꿨다.
+#   - worker-1(role=core-ops) 배치, edge-nginx·db-mariadb VM node-exporter(9100) 수집 잡 추가
+#   - Grafana 관리자 비밀번호: --set 대신 사용자가 만든 Secret/grafana-admin 참조(scripts/create-grafana-secret.sh)
+# 설치: helm install kps prometheus-community/kube-prometheus-stack --version 94.6.0 -n monitoring -f k8s/observability/kps-values.yaml
+# SLO 규칙·대시보드·알림 경로는 P3에서 추가한다.
+
+# CKS(kubeadm 기본)에서 수집이 실패하는 제어부 대상은 끈다(노이즈 알림 방지)
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 30090
+  prometheusSpec:
+    retention: 2d
+    # 영구 볼륨 없음(StorageClass 미제공, P1 확인) — 파드 재시작 시 2일치 데이터가 사라지는 것을 수용
+    nodeSelector:
+      role: core-ops
+    # release 라벨이 없는 ServiceMonitor·PodMonitor·PrometheusRule도 수집한다(patchstep 차트·P3 SLO 규칙)
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 100m
+        memory: 400Mi
+      limits:
+        memory: 800Mi
+    # VM 2대의 node-exporter: scripts/sync-endpoints.sh 단계 5가 monitoring ns에 selector 없는 Service·Endpoints를 만든다
+    # (VM IP가 바뀌어도 이 파일은 그대로, Endpoints만 갱신). VM ufw는 워커 노드 IP에만 9100을 연다.
+    additionalScrapeConfigs:
+      - job_name: edge-nginx-node
+        static_configs:
+          - targets: ["edge-nginx-node.monitoring.svc:9100"]
+            labels:
+              vm: edge-nginx
+      - job_name: db-mariadb-node
+        static_configs:
+          - targets: ["db-mariadb-node.monitoring.svc:9100"]
+            labels:
+              vm: db-mariadb
+
+grafana:
+  service:
+    type: NodePort
+    nodePort: 30030
+  nodeSelector:
+    role: core-ops
+  # 관리자 계정은 사용자가 별도 터미널에서 만든 Secret만 참조한다(값은 이 파일·명령줄에 없음)
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # label grafana_dashboard=1 ConfigMap을 대시보드로 자동 등록(P3 SLO 대시보드)
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+alertmanager:
+  service:
+    type: NodePort
+    nodePort: 30093
+  alertmanagerSpec:
+    nodeSelector:
+      role: core-ops
+    resources:
+      requests:
+        cpu: 20m
+        memory: 48Mi
+      limits:
+        memory: 128Mi
+  config:
+    global:
+      resolve_timeout: 5m
+    route:
+      receiver: "null"
+      group_by: ["alertname", "namespace"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        # Watchdog·InfoInhibitor는 항상 울리는 점검용 알림이라 흘려보낸다
+        - receiver: "null"
+          matchers:
+            - alertname =~ "Watchdog|InfoInhibitor"
+    receivers:
+      - name: "null"
+
+prometheusOperator:
+  nodeSelector:
+    role: core-ops
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+kube-state-metrics:
+  nodeSelector:
+    role: core-ops
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+
+# DaemonSet — 모든 노드(control-plane 포함)에 배치
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 24Mi

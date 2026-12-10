@@ -1,0 +1,10 @@
+time_utc,label,note
+2026-12-10T09:21:59Z,주입,worker-1 Stop Instance
+2026-12-10T09:22:22Z,주입,worker-1 Stop Instance (중복 기록 — 분석은 09:21:59Z 첫 행 기준)
+2026-12-10T09:25:24Z,완화,worker-1 Start Instance
+2026-12-10T09:22:16Z,감지,S1-1 전: curl 첫 비 200(502) — curl-before.log에서 산출
+2026-12-10T09:26:23Z,복구,S1-1 전: 이후 연속 200 시작 — curl-before.log에서 산출(전체 중단 246.5초)
+2026-12-10T10:23:57Z,주입,S1-1 후: worker-2 Stop Instance
+2026-12-10T10:26:55Z,복구,S1-1 후: worker-2 Start Instance
+2026-12-10T10:23:49Z,감지,S1-1 후: curl 첫 비 200(000) — curl-after.log에서 산출(주입 기록 10:23:57Z보다 7.7초 앞섬: Stop 클릭 뒤 기록)
+2026-12-10T10:24:35Z,완화,S1-1 후: 이후 연속 200 시작(worker-2 정지 중) — curl-after.log에서 산출(감지~완화 46.2초) = NodeNotReady 이벤트 시각과 같음

@@ -1,0 +1,183 @@
+# S1-node-failover — D-06 증거 (S1-1 워커 급정지: worker_size 1→2 전후, 같은 경로 edge-nginx → control-1:30080)
+# 실제 IP 없음(앞 두 옥텟만 표시 또는 <IP>). 캐시·stale OFF(cache_enabled=false, stale_enabled=false).
+
+## 1. '개선 전' 준비 — 워커 1대(control-1 2/4 + worker-1 2/4), 파드 전부 worker-1
+# 기록: 2026-12-10T09:19Z (UTC)
+$ bash scripts/sync-endpoints.sh --mode=s1-pin <CONTROL_1_IP>
+단계 1 edge-nginx 성공 / 단계 2 db-mariadb 성공 / 단계 3 mariadb ep 성공 / 단계 4·5 건너뜀  rc=0 (6s)
+$ ssh ubuntu@<EDGE_IP> cat /etc/nginx/conf.d/patchstep-upstream.conf
+upstream patchstep_upstream {
+    server 10.0.***.***:30080 max_fails=3 fail_timeout=30s;
+    keepalive 16;
+}
+# sha256: ce4cdcb2dff9370c
+# 계획서의 경로 /etc/nginx/conf.d/upstream.conf는 없음 — 실제 파일은 patchstep-upstream.conf(Terraform 템플릿과 동일). 개선 후 같은 파일 해시로 동일 경로를 대조한다.
+# upstream 서버 1줄 = control-1:30080 (워커 노드가 아니라 컨트롤 노드 kube-proxy 경유 — 개선 전후 같은 진입점)
+$ bash scripts/s1-curl-loop.sh <scratch>/loop-test.csv /api/v1/manifest 8    # 장애 없이 루프 동작 시험
+요청 8건, 비 200 0건 (간격 약 1.04초, time_total 0.017~0.021s)
+
+## 2. '개선 전' 측정 — worker-1 Stop/Start (사람 승인·콘솔 조작, 캐시·stale OFF, upstream=control-1:30080)
+$ bash scripts/s1-curl-loop.sh scenarios/S1-outage/curl-before.log /api/v1/manifest 1200     # 백그라운드
+장애 뒤 연속 200 60회 — 종료 / 요청 376건, 비 200 213건
+$ cat scenarios/S1-outage/timeline.csv      # 주입·완화 = 사용자가 콘솔 조작 시각에 mark.sh 실행, 감지·복구 = 로그 산출
+time_utc,label,note
+2026-12-10T09:21:59Z,주입,worker-1 Stop Instance
+2026-12-10T09:22:22Z,주입,worker-1 Stop Instance (중복 기록 — 분석은 09:21:59Z 첫 행 기준)
+2026-12-10T09:25:24Z,완화,worker-1 Start Instance
+2026-12-10T09:22:16Z,감지,S1-1 전: curl 첫 비 200(502) — curl-before.log에서 산출
+2026-12-10T09:26:23Z,복구,S1-1 전: 이후 연속 200 시작 — curl-before.log에서 산출(전체 중단 246.5초)
+$ python scripts/s1-summary.py scenarios/S1-outage/curl-before.log --timeline scenarios/S1-outage/timeline.csv
+요청 376건 (2026-12-10T09:20:29.214Z ~ 2026-12-10T09:27:24.806Z, 415.6초)
+응답 코드별: 000 23건, 200 163건, 502 190건
+감지(첫 비 200): 2026-12-10T09:22:16.649Z (502)
+마지막 비 200  : 2026-12-10T09:26:22.086Z (502)
+복구(이후 연속 200 시작): 2026-12-10T09:26:23.125Z
+중단 시간(감지~복구): 246.5초
+중단 구간 요청 213건 중 비 200 213건: 000 23건, 502 190건
+주입 기준: 감지까지 17.6초, 복구까지 264.1초
+완화(조치) 기준: 복구까지 59.1초
+$ kubectl get events -A --field-selector involvedObject.kind=Node (worker-1)
+2026-12-10T09:23:04Z NodeNotReady  (주입 후 65초 — node-monitor-grace-period 경과)
+2026-12-10T09:25:33Z Rebooted / Starting kubelet / NodeReady  (Start 후 9초)
+$ kubectl get pods -n patchstep, -n envoy-gateway-system  (복구 직후)
+patchstep-api 2/2, valkey 1/1, envoy-gateway 1/1, envoy-patchstep-gw 2/2 — 모두 RESTARTS 1~2 (재부팅으로 컨테이너 재시작, 재스케줄 없음)
+# 해석: 워커가 1대라 API·Envoy·Valkey가 모두 worker-1에 있어 VM 정지 = 서비스 전체 중단(SPOF).
+#   000 23건 = 정지 직후 control-1 kube-proxy가 아직 죽은 파드로 전달(연결 시간 초과 2s),
+#   502 190건 = 엔드포인트가 빠진 뒤 control-1:30080이 즉시 거부(약 10ms). Start 후 59.1초(kubelet 9초 + 파드·Envoy 설정 약 50초) 뒤 복구.
+#   Valkey도 재시작되어 L2 캐시가 비었다(DB VM은 영향 없음).
+$ awk 연속 구간 (curl-before.log)
+  09:20:29 ~ 09:22:15  200 x103
+  09:22:16 ~ 09:22:16  502 x1
+  09:22:17 ~ 09:23:03  000 x23
+  09:23:05 ~ 09:26:22  502 x189
+  09:26:23 ~ 09:27:24  200 x60
+# 502 x1(09:22:16) = 종료 중 Envoy 프로세스 거부 → 000 x23 = VM 정지·노드는 아직 Ready(엔드포인트 유지, 연결 시간 초과)
+#   → 09:23:04Z NodeNotReady와 동시에 엔드포인트 제거 → 502 x189(즉시 거부) → 09:26:23 복구
+
+## 3. 개선: worker_size 1→2 (.tf default 변경 — 일회성 -var 아님)
+$ git diff terraform/variables.tf      # 사람 diff 확인(2026-12-10 KST, "diff 확인했어, plan 진행해")
+-  default     = 1
++  default     = 2      (주석: S1-1 대응으로 default = 2(8 vCPU / 16 GiB)로 변경)
+$ terraform fmt -check terraform/variables.tf   rc=0
+$ terraform -chdir=terraform plan -input=false -no-color -detailed-exitcode -out="$HOME/.cache/patchstep-plan/tfplan"
+rc=2 (변경 있음)
+  # module.cks.cloudstack_kubernetes_cluster.patchstep_cks will be updated in-place
+  ~ resource "cloudstack_kubernetes_cluster" "patchstep_cks" {
+        id                  = "<UUID>"
+        name                = "k8s-patchstep"
+      ~ size                = 1 -> 2
+        # (14 unchanged attributes hidden)
+    }
+Plan: 0 to add, 1 to change, 0 to destroy.
+Changes to Outputs:  ~ worker_size = 1 -> 2
+# 판정: `~ update in-place` (size 1 -> 2), `-/+` 없음 → 진행 조건 충족. edge-nginx·db-mariadb는 변경 없음.
+$ conftest test "$HOME/.cache/patchstep-plan/plan-clean.json" -p terraform/policies    # P1 2-6절과 같은 정리 방식
+9 tests, 9 passed, 0 warnings, 0 failures, 0 exceptions  rc=0
+# 정리본 비밀 관련 문자열: "db_app_password" 3건(checks 절 변수 검증 이름, 값 없음 — P1과 동일)
+# 계정 합계(계획): CKS Medium×3(control 1 + worker 2) = 6 vCPU/12 GiB + Small×2 = 2 vCPU/4 GiB → 8 vCPU/16 GiB (한도 8/16 정확히 도달)
+
+## 4. apply 및 개선 후 배치 (워커 2대 8/16)
+$ terraform -chdir=terraform apply -input=false -no-color "$HOME/.cache/patchstep-plan/tfplan"    # 사람 승인 ("실행해")
+2026-12-10T09:30:20Z ~ 09:32:36Z (136s)  module.cks.cloudstack_kubernetes_cluster.patchstep_cks: Modifications complete after 2m15s
+Apply complete! Resources: 0 added, 1 changed, 0 destroyed.  rc=0
+$ kubectl get nodes
+k8s-patchstep-control-… Ready control-plane / k8s-patchstep-node-…99b9 (worker-1) Ready / k8s-patchstep-node-…1881 (worker-2) Ready 39s  — 모두 v1.32.5
+$ terraform output (edge_nginx_ip, db_mariadb_ip) sha256 앞 12자, apply 전후 대조 → 둘 다 불변(yes)
+$ terraform output worker_size → 2
+$ terraform -chdir=terraform plan -detailed-exitcode → rc=0 "No changes. Your infrastructure matches the configuration."  (plan 폴더 삭제)
+$ bash scripts/sync-endpoints.sh --mode=s1-pin <CONTROL_1_IP>     # 워커 2대: worker-2 IP를 db ufw 3306·9100, edge ufw에 추가
+단계 1 edge-nginx 성공 / 단계 2 db-mariadb 성공 / 단계 3 mariadb ep 성공  rc=0 (7s)
+$ ssh ubuntu@<EDGE_IP> cat /etc/nginx/conf.d/patchstep-upstream.conf
+upstream patchstep_upstream {
+    server 10.0.***.***:30080 max_fails=3 fail_timeout=30s;
+    keepalive 16;
+}
+# sha256: ce4cdcb2dff9370c
+# 개선 전(1절)과 diff 없음 — sha256 ce4cdcb2dff9370c 동일 → 같은 진입점(control-1:30080)에서 비교
+# (edge ufw 규칙 수는 edge의 최소 sudoers로 조회 불가 — sync-endpoints 단계 1 성공으로 갈음)
+$ kubectl label node <worker-1> role=core-ops ; kubectl label node <worker-2> role=workload
+$ kubectl -n patchstep rollout restart deploy/patchstep-api ; kubectl -n envoy-gateway-system rollout restart deploy/envoy-patchstep-gw
+결과: patchstep-api 2개·envoy-patchstep-gw 2개가 **모두 worker-2**에 배치(분산 실패)
+# 원인: topologySpreadConstraints(ScheduleAnyway)가 롤링 중 남아 있던 이전 ReplicaSet 파드(worker-1)까지 세어 새 파드를 빈 worker-2로 보냄.
+# 조치: deployment-api.yaml·envoyproxy.yaml에 matchLabelKeys: [pod-template-hash](같은 리비전끼리만 계산), nodeTaintsPolicy: Honor(control-plane·NotReady 노드 제외) 추가
+$ helm template ... | kubectl apply --dry-run=server -f - ; kubectl apply --dry-run=server -f k8s/gateway/envoyproxy.yaml   → configured (server dry run)
+$ helm upgrade patchstep k8s/patchstep -n patchstep --set image.tag=4f45b04 --wait   → REVISION 2
+$ kubectl apply -f k8s/gateway/envoyproxy.yaml    → configured, Envoy Gateway가 deploy/envoy-patchstep-gw 재생성
+$ kubectl get deploy ... -o jsonpath='{...topologySpreadConstraints[0].matchLabelKeys} {...nodeTaintsPolicy}'
+api   ["pod-template-hash"] Honor
+envoy ["pod-template-hash"] Honor        (필드가 API 서버에 저장됨 = 기능 게이트 활성 확인)
+$ kubectl get pods -o custom-columns=NAME,NODE (patchstep, envoy-gateway-system)
+patchstep-api       worker-2 1개 / worker-1 1개
+envoy-patchstep-gw  worker-1 1개 / worker-2 1개   (이전 리비전 파드는 drain 후 종료, terminationGracePeriodSeconds 360)
+valkey              worker-1 (단일 — 잔존 SPOF, L2 캐시라 장애 시 DB 폴백)
+envoy-gateway(제어부) worker-1
+$ kubectl -n patchstep get pdb patchstep-api-pdb   → MIN AVAILABLE 1, ALLOWED DISRUPTIONS 1
+edge 경유 manifest 4회 200
+
+## 5. '개선 후' 측정 — worker-2 Stop/Start (사람 승인·콘솔 조작, 같은 경로 edge → control-1:30080, 캐시·stale OFF)
+$ bash scripts/s1-curl-loop.sh scenarios/S1-outage/curl-after.log /api/v1/manifest 900 360     # 백그라운드, 최소 360초(Start 이후까지 기록)
+장애 뒤 연속 200 60회 — 종료 / 요청 329건, 비 200 18건
+$ python scripts/s1-summary.py scenarios/S1-outage/curl-after.log --timeline scenarios/S1-outage/timeline.csv --filter "S1-1 후"
+요청 329건 (2026-12-10T10:23:12.849Z ~ 2026-12-10T10:29:12.916Z, 360.1초)
+응답 코드별: 000 17건, 200 311건, 503 1건
+감지(첫 비 200): 2026-12-10T10:23:49.261Z (000)
+마지막 비 200  : 2026-12-10T10:24:33.387Z (000)
+복구(이후 연속 200 시작): 2026-12-10T10:24:35.488Z
+중단 시간(감지~복구): 46.2초
+중단 구간 요청 27건 중 비 200 18건: 000 17건, 200 9건, 503 1건
+timeline 2026-12-10T10:23:57Z 주입 S1-1 후: worker-2 Stop Instance
+timeline 2026-12-10T10:26:55Z 복구 S1-1 후: worker-2 Start Instance
+timeline 2026-12-10T10:23:49Z 감지 S1-1 후: curl 첫 비 200(000) — curl-after.log에서 산출(주입 기록 10:23:57Z보다 7.7초 앞섬: Stop 클릭 뒤 기록)
+timeline 2026-12-10T10:24:35Z 완화 S1-1 후: 이후 연속 200 시작(worker-2 정지 중) — curl-after.log에서 산출(감지~완화 46.2초) = NodeNotReady 이벤트 시각과 같음
+주입 기준: 감지까지 -7.7초, 복구까지 38.5초
+완화(조치 기록 2026-12-10T10:24:35Z) 기준: 연속 200 시작까지 0.5초
+복구(조치 기록 2026-12-10T10:26:55Z) 기준: 연속 200 시작까지 -139.5초
+$ awk 연속 구간 (curl-after.log)
+  10:23:12 ~ 10:23:48  200 x35
+  10:23:49 ~ 10:23:51  000 x2
+  10:23:53 ~ 10:23:54  200 x2
+  10:23:55 ~ 10:24:01  000 x4
+  10:24:03 ~ 10:24:03  200 x1
+  10:24:05 ~ 10:24:05  503 x1
+  10:24:06 ~ 10:24:08  200 x3
+  10:24:09 ~ 10:24:17  000 x5
+  10:24:19 ~ 10:24:20  200 x2
+  10:24:21 ~ 10:24:30  000 x5
+  10:24:32 ~ 10:24:32  200 x1
+  10:24:33 ~ 10:24:33  000 x1
+  10:24:35 ~ 10:29:12  200 x267
+# 주의: 주입 기록(10:23:57Z)은 Stop 클릭 뒤에 실행되어 첫 실패보다 7.7초 늦다 → 주입 기준 수치(-7.7초·38.5초)는 쓰지 않고 curl 감지 기준으로 비교한다.
+#       '복구(조치 기록 10:26:55Z) 기준 -139.5초' = worker-2 Start보다 139.5초 앞서 서비스가 이미 회복(완화)됐다는 뜻.
+$ kubectl get events --field-selector involvedObject.name=<worker-2> (FIRST 기준)
+10:24:35Z NodeNotReady → 10:26:58Z Rebooted / NodeReady (Start 후 3초)
+$ kubectl get events -n patchstep
+10:24:35Z NodeNotReady patchstep-api(worker-2) "Node is not ready"
+10:27:00Z TaintManagerEviction patchstep-api(worker-2) "Cancelling deletion of Pod" → 5분(300초) 축출 전에 VM 복구(축출 예정 약 10:29:35Z)
+$ kubectl get pods (복구 직후)
+worker-2: patchstep-api·envoy-patchstep-gw RESTARTS 1(같은 노드에서 재시작, 재스케줄 없음) / worker-1: patchstep-api·envoy-patchstep-gw RESTARTS 0(장애 중 계속 응답)
+# 해석: 감지~완화 46.2초 동안 control-1 kube-proxy가 Envoy 2개 중 worker-2 쪽으로 보낸 요청만 실패(000 17·503 1, 같은 구간 200 9건).
+#   10:24:35Z NodeNotReady와 동시에 worker-2 파드가 엔드포인트에서 빠져 이후 267건 연속 200(Start·재합류 중에도 끊김 없음).
+
+## 6. 개선 전후 비교 (D-06) — 같은 진입점 control-1:30080, 캐시·stale OFF, upstream 해시 ce4cdcb2dff9370c 동일
+| 항목 | 개선 전 (worker_size=1) | 개선 후 (worker_size=2) | 변화 |
+|---|---|---|---|
+| 감지(첫 비 200) → 정상 응답 회복 | 246.5초 (worker-1 Start 후 59.1초에 회복) | **46.2초** (worker-2 정지 중 회복, 목표 ≤ 90초 충족) | −200.3초 (−81%) |
+| 장애 구간 실패 요청 | 213건 / 213건 (000 23·502 190, 전부 실패) | 18건 / 27건 (000 17·503 1, 9건은 200) | −195건 |
+| 관측 구간 전체 실패율 | 213/376 = 56.6% (415.6초) | 18/329 = 5.5% (360.1초) | |
+| 서비스 회복 조건 | VM 재시작 필요(사람 조치) | 노드 NotReady 판정만으로 자동 우회 | 사람 조치 불필요 |
+| 첫 실패 → NodeNotReady | 48초 (09:22:16 → 09:23:04) | 46초 (10:23:49 → 10:24:35) | 동일(쿠버네티스 노드 감시 주기) |
+| 5분 축출 전 VM 복구 | Start 09:25:24 (Stop 후 3분 25초) | Start 10:26:55, 축출 취소 10:27:00 | 둘 다 축출 전 |
+# 잔존 위험: ① 감지~완화 46초의 부분 실패는 노드 감시 유예(약 40초)에 묶인다 → S1-3(stale·upstream 1/5s)에서 edge 캐시 폴백으로 줄인다.
+#   ② Valkey·Envoy Gateway 제어부는 worker-1 단일(worker-1 정지 시 L2 캐시 미스 → DB 폴백, 제어부 정지 중에는 설정 변경 불가·데이터 경로는 유지).
+
+## 7. 상시 모드 복원
+$ bash scripts/sync-endpoints.sh --mode=workers
+단계 1~3 성공, 4·5 건너뜀  rc=0 (6s)
+$ ssh ubuntu@<EDGE_IP> cat /etc/nginx/conf.d/patchstep-upstream.conf
+upstream patchstep_upstream {
+    server 10.0.***.***:30080 max_fails=3 fail_timeout=30s;
+    server 10.0.***.***:30080 max_fails=3 fail_timeout=30s;
+    keepalive 16;
+}
+# sha256: a2d08bcfd4d07f47
+# worker-1·worker-2 IP 각각 'server <IP>:30080' 1줄씩 일치 확인, edge 경유 manifest 4회 200

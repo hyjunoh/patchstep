@@ -1,0 +1,17 @@
+# metrics-server 차트 3.13.1 (metrics-server 0.8.1) — HPA(S2)·kubectl top용 Metrics API
+# 설치: helm install metrics-server metrics-server/metrics-server --version 3.13.1 -n kube-system -f k8s/observability/metrics-server-values.yaml
+nodeSelector:
+  role: workload
+
+# CKS 노드의 kubelet 서빙 인증서는 클러스터 CA로 서명되지 않은 자체 서명 인증서라 검증이 실패한다.
+# 미지원 예외: kubelet serverTLSBootstrap 전환은 CKS 노드 설정 변경이라 Terraform(provider) 범위 밖 → 아래 플래그로 대체.
+# 영향: metrics-server → kubelet(10250) 구간은 TLS 암호화는 유지되고 서버 인증서 검증만 생략된다(클러스터 내부 구간).
+args:
+  - --kubelet-insecure-tls
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 128Mi

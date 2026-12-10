@@ -76,11 +76,11 @@ variable "ssh_private_key_path" {
 }
 
 # 계정 한도(8 vCPU / 16 GiB) 보호를 위해 1~2만 허용한다.
-# 초기 배포는 default = 1(6 vCPU / 12 GiB)이며, S1 단계에서 default = 2로 바꾸는 .tf 커밋을 수행한다.
+# 초기 배포는 default = 1(6 vCPU / 12 GiB)이었고, S1-1(워커 급정지 시 전체 중단 실측) 대응으로 default = 2(8 vCPU / 16 GiB)로 바꿨다.
 variable "worker_size" {
   description = "CKS 워커 노드 수 (1 또는 2. S1에서 default를 2로 변경하는 .tf 커밋으로 관리)"
   type        = number
-  default     = 1
+  default     = 2
 
   validation {
     condition     = contains([1, 2], var.worker_size)

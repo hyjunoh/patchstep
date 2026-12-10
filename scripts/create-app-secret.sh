@@ -68,9 +68,11 @@ trap cleanup EXIT
 DB_PASSWORD=""
 
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# 서버 측 apply: 클라이언트 측 apply는 객체 전체(값 포함)를 last-applied-configuration 어노테이션에 복제해
+# `kubectl describe secret` 출력에까지 base64 값이 드러난다. managedFields에는 필드 이름만 남는다.
 kubectl -n "$NS" create secret generic "$SECRET" \
   --from-env-file="$WORK/secret.env" \
-  --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  --dry-run=client -o yaml | kubectl apply --server-side --field-manager=create-app-secret -f - >/dev/null
 echo "Secret/${SECRET} 생성·갱신 완료 (ns ${NS}, 키 3개: DB_PASSWORD·SIGNING_KEY·DEPLOY_TOKEN — 값 미출력)"
 
 if [[ "$RESTART" == "true" ]]; then

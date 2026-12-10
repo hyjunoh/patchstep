@@ -39,6 +39,11 @@ spec:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
+          # 롤링 업데이트 중 이전 ReplicaSet 파드를 분산 계산에서 빼고(같은 리비전끼리만 계산),
+          # taint가 있는 노드(control-plane·장애로 NotReady인 워커)는 분산 대상에서 제외한다
+          matchLabelKeys:
+            - pod-template-hash
+          nodeTaintsPolicy: Honor
           labelSelector:
             matchLabels:
               {{- include "patchstep.apiSelectorLabels" . | nindent 14 }}
