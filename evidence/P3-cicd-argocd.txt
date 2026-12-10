@@ -1,0 +1,60 @@
+# P3-cicd-argocd — D-09 증거 (GitHub Actions CI · Argo CD 풀 GitOps · git revert 롤백)
+# 실제 IP·비밀 값 없음. 시각은 UTC(괄호 안 KST). 저장소: https://github.com/hyjunoh/patchstep (공개)
+# CI 실행 결과는 GitHub 공개 REST API(/actions/runs, /jobs, /artifacts, 인증 없음)로 조회했다. 실행 로그 다운로드는 인증이 필요해(403) Linux 컨테이너 재현으로 원인을 확정했다.
+
+## 1. CI 구성 (.github/workflows/iac-sec-ci.yml — Gemini 008 초안 + Claude 수정)
+# 트리거: push(main)·pull_request·workflow_dispatch(push_image). 공개 러너 ubuntu-24.04, VPN 밖 → apply·plan·kubectl 없음(M-18)
+# 액션은 커밋 SHA 고정, gitleaks·conftest 바이너리는 SHA-256 검증, trivy는 aquasec/trivy:0.76.1@sha256 고정(docker.sock 마운트 없음)
+#  job secrets : gitleaks 8.30.1 detect --log-opts="--all" (전체 이력)
+#  job iac     : terraform fmt -check → init -backend=false -lockfile=readonly → validate → (러너 전용 더미 SSH 키) → tflint 0.66.0
+#                → conftest verify · sample-pass 통과 · sample-fail-* 4종 차단 → helm lint·template → trivy config(terraform·app·k8s·rendered,
+#                  KSV-0125만 .trivyignore.yaml 경로 한정 예외) → promtool SLO 규칙 검사·단위 시험
+#  job image   : needs [secrets, iac] → docker build(SHA 7자리 태그) → docker save tar → trivy image 취약점(보고, S5 전) · 시크릿(차단)
+#                → CycloneDX SBOM + trivy sbom → 아티팩트 업로드 → (workflow_dispatch + push_image + main에서만) Docker Hub 푸시
+# 사전 정적 검사: actionlint 1.7.12 0건(연동 shellcheck 동작은 SC2086 카나리로 확인), YAML 파싱, gitleaks, CR 0
+
+## 2. 실행 이력
+### 2-1. 1차 run 48540915921 — 커밋 d710706 (2026-12-10T11:59Z push, 20:59 KST) → failure
+JOB 시크릿 전체 이력 검사       success
+JOB IaC·차트·SLO 정적 검사      failure   (4 "Terraform 형식·초기화·구문 검사" failure, 5~12 skipped)
+JOB 이미지 빌드·스캔·SBOM       skipped   (needs)
+# 재현(커밋된 terraform/만 git archive로 뽑은 사본, tfvars·tfstate 없음, hashicorp/terraform:1.17.1 컨테이너):
+$ terraform fmt -check -recursive -diff terraform/                              → rc=0
+$ terraform init -backend=false -input=false -lockfile=readonly                 → rc=0 (Warning: Provider lock file not updated)
+$ terraform validate                                                             → rc=1
+Error: registry.terraform.io/cloudstack/cloudstack: the cached package for registry.terraform.io/cloudstack/cloudstack 0.5.0 (in .terraform/providers) does not match any of the checksums recorded in the dependency lock file
+# 원인: lock 파일 h1: 해시가 P1 Windows(windows_amd64) 1개뿐 → Linux 러너가 설치한 패키지를 validate가 검증하지 못함
+# (Claude의 첫 추정 "readonly init 실패"는 틀림 — 재현으로 validate 실패를 확정)
+$ terraform providers lock -platform=linux_amd64 -platform=windows_amd64        → (init 전 1회 rc=1 "module not installed") → init 뒤 rc=0
+  + "h1:C9S+b5zGGI6BZSwypx8bao7mbfs0tCd6P5hvaId6tc4=",    # linux_amd64 추가(기존 windows h1·zh 16개 유지)
+$ (새 lock, 깨끗한 사본) fmt rc=0 · init readonly rc=0(경고 없음) · validate rc=0 · Windows 로컬 validate rc=0
+# 다음 단계 사전 재현: tflint 0.66.0 컨테이너 rc=1
+Invalid value for "path" parameter: no file exists at "/root/.ssh/id_ed25519.pub"; this function works only with files that are distributed as part of the configuration source code ...
+# → 루트 변수 ssh_public_key_path 기본값을 file()·fileexists()로 평가. 러너 전용 일회용 더미 키(ssh-keygen)를 tflint 직전에 만들면 rc=0
+# trivy --skip-dirs "**/.terraform" terraform rc=0, promtool 스크립트 awk 추출: ubuntu:24.04 mawk = gawk(동일)
+
+### 2-2. 2차 run 48543408305 — 커밋 e703ff0 (2026-12-10T12:13:50Z, 21:13 KST) → failure
+JOB 시크릿 전체 이력 검사       success
+JOB IaC·차트·SLO 정적 검사      failure   (4 Terraform success, 6 더미 키 success, 7 TFLint success, 9 Conftest success,
+                                           11 Helm success, 12 "Trivy IaC·매니페스트 설정 검사" failure, 13 skipped)
+JOB 이미지 빌드·스캔·SBOM       skipped   (needs)
+# 재현(git archive HEAD 사본): trivy config k8s → rc=1
+patchstep/templates/deployment-api.yaml (helm)    KSV-0125 (MEDIUM): Container patchstep-api ... uses an image from an untrusted registry.
+patchstep/templates/deployment-valkey.yaml (helm) KSV-0125 (MEDIUM): Container valkey ... uses an image from an untrusted registry.
+# 원인: Argo CD용으로 k8s/patchstep/values.yaml에 image.tag: "4f45b04"를 커밋 → 그동안 required 태그 때문에 렌더링을 못 해 조용히 빠지던
+#       차트를 trivy가 직접 렌더링(P2 ai-log 기록 현상의 반대편). 커밋 전 정적 검사를 k8s/argocd만 돌려 놓침.
+# 수정: .trivyignore.yaml KSV-0125 paths에 두 템플릿 추가(검사 폴더 기준 상대 경로), CI의 k8s 검사에 --ignorefile
+$ (작업 트리 사본) trivy config terraform rc=0 · app rc=0 · k8s --ignorefile rc=0 · rendered --ignorefile rc=0
+$ (대조군) trivy config k8s (예외 파일 없음) → 같은 KSV-0125 2건만, rc=1   # 예외가 다른 규칙·파일을 가리지 않음
+
+### 2-3. 3차 run 48544007638 — 커밋 c13f7eb (2026-12-10T12:17:16Z, 21:17 KST) → failure
+JOB 시크릿 전체 이력 검사       success
+JOB IaC·차트·SLO 정적 검사      failure   (1~12 success — Terraform·tflint·Conftest·Helm·Trivy 4종 통과, 13 "SLO 규칙 정적·단위 시험" failure)
+JOB 이미지 빌드·스캔·SBOM       skipped   (needs)
+# 재현: quay.io/prometheus/prometheus:v3.16.0 USER=nobody. Docker 볼륨에 러너와 같은 조건(uid 1001 소유, mktemp 기본 0700)을 만들어 실행
+$ promtool check rules slo-rules.rules.yaml   (0700)  → promtool: error: stat slo-rules.rules.yaml: permission denied   rc=1
+$ promtool test rules slo-rules.test.yaml     (0755)  → SUCCESS   rc=0
+# 원인: Windows Docker Desktop 바인드 마운트는 권한을 적용하지 않아 로컬에서는 통과
+# 수정: tests/slo-rules-test.sh — 작업 폴더 chmod 0755, 두 파일 chmod 0644 → shellcheck 0, 로컬 rc=0
+
+### 2-4. 4차 run — 다음 커밋

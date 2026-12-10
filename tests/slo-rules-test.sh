@@ -12,6 +12,8 @@ TESTS="$ROOT/tests/slo-rules.test.yaml"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+# mktemp -d는 0700이다. Prometheus 이미지는 nobody(65534)로 돌아 Linux(CI 러너)에서는 읽지 못한다(Docker Desktop은 권한 무시)
+chmod 0755 "$work"
 
 # spec: 다음 줄부터 들여쓰기 2칸을 벗겨 groups:를 최상위로 올린다(주석·빈 줄은 promtool이 무시)
 awk 'f { sub(/^  /, ""); print } /^spec:[[:space:]]*$/ { f = 1 }' "$RULES" > "$work/slo-rules.rules.yaml"
@@ -20,6 +22,7 @@ if ! grep -q '^groups:' "$work/slo-rules.rules.yaml"; then
   exit 1
 fi
 cp "$TESTS" "$work/slo-rules.test.yaml"
+chmod 0644 "$work/slo-rules.rules.yaml" "$work/slo-rules.test.yaml"
 
 # Git Bash(Windows)에서는 Docker에 Windows 경로를 넘긴다
 host_dir="$work"

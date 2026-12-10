@@ -179,3 +179,10 @@
 - 확인 방법: 사본에서 CI 명령 재현(`k8s` rc=1, KSV-0125 2건) → `.trivyignore.yaml` paths에 두 템플릿 경로 추가·CI `k8s` 검사에 `--ignorefile` → 작업 트리 사본에서 CI trivy 4단계 모두 rc=0, 대조군(예외 파일 없이 `k8s`)은 같은 2건만 검출 → actionlint 0
 - 판정: **틀림** (CI에서 적발, 클러스터 영향 없음)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정(사유·보상 통제는 기존 예외와 동일, 경로 한정). 재발 방지: 값 파일을 바꾸면 그 값을 읽는 모든 검사 대상(차트 폴더 전체)을 다시 검사하고, 커밋 전 CI 게이트 전체를 사본에서 한 번에 재생한다.
+
+### [P3] CI 3차 실행 실패 — promtool 컨테이너(nobody)가 mktemp 0700 폴더를 읽지 못함 (2026-12-10 21:22)
+- 사용 모델: Claude (`tests/slo-rules-test.sh` 단독 작성) / 적발: GitHub Actions 3차 실행(run 48544007638, `iac` 1~12단계 통과, 13단계 "SLO 규칙 정적·단위 시험" 실패)
+- AI 결과 요약: 스크립트가 `mktemp -d`(0700, 러너 uid 1001 소유) 폴더를 Prometheus 이미지에 마운트했는데, 이미지는 `USER nobody`(65534)라 Linux에서는 읽지 못한다. Windows Docker Desktop 바인드 마운트는 권한을 적용하지 않아 로컬에서는 통과했다(앞의 Linux 사전 재생에서도 이 단계는 Docker 안 Docker가 필요해 awk 추출만 확인하고 넘어감).
+- 확인 방법: Docker 볼륨에 같은 조건(uid 1001 소유·0700)을 만들어 재현 → `promtool: error: stat slo-rules.rules.yaml: permission denied` rc=1 → `chmod 755` 뒤 `test rules` SUCCESS rc=0 → 스크립트 수정·shellcheck 0·로컬 rc=0
+- 판정: **틀림** (CI에서 적발, 클러스터 영향 없음)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 작업 폴더 `chmod 0755`, 넣는 두 파일 `chmod 0644`. 재발 방지: 컨테이너에 호스트 폴더를 마운트하는 스크립트는 이미지의 실행 사용자(`docker image inspect --format '{{.Config.User}}'`)와 폴더 권한을 함께 확인한다.
