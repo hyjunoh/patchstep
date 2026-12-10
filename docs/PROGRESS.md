@@ -8,6 +8,7 @@
 - 사전 결정 항목 (컷 1·2 결정): AIOps(S1·S4)=유지 | 비상1=유지 | 비상2=유지 | 비상3=유지 | 비상4=유지 | 비상5=유지
 - 지나간 컷 이력:
   - 컷 1: 2026-12-10 17:08 KST 정지·보고(마감까지 약 90.9시간, 남은 단계 P2~P7) → 사용자 결정(17:10 KST): **전부 유지**(AIOps·비상 1~5 발동 없음, 비상 5 미발동 = S1 워커 1→2 급정지 전후 실측 수행) → P2 착수
+  - 컷 2: 2026-12-10 20:21 KST 정지·보고(마감까지 약 87.7시간, 남은 단계 P3~P7, P2 커밋 a484ec5 push) → 사용자 결정(20:26 KST): **전부 유지**(AIOps S1·S4 하네스 준비·비상 3번 CI·비상 4번 Argo CD 모두 수행, 비상 1~2도 미발동) → P3는 새 세션에서 착수
 
 ## 사용자 추가 결정 (2026-12-10 13:30 KST, `docs/EXECUTION_PROMPT.md`보다 우선)
 1. **Conftest `deny_open_cidr`**: 정제된 실제 plan(`resource_changes`·`planned_values`만)에는 `ufw` 허용 CIDR이 `user_data`/`variables`에만 있어 읽을 값이 없다. → P1에서 허용 CIDR을 **비민감 변수로 노출**(예: `terraform_data.edge_config_apply`의 `input`에 `allowed_admin_cidrs`·`allowed_db_cidrs` 목록)해 실제 plan에서 검사한다. 노출이 불가하면 리포트(4장)·`evidence/P1-iac-gates.txt`에 **"`deny_open_cidr`는 합성 fixture로만 시험"**이라고 명시한다.
@@ -16,10 +17,14 @@
 
 4. **P2 초안 diff 확인 위임 (2026-12-10 17:30 KST)**: 사용자 지시 "diff는 알아서 검증으로 확인하고 진행해" — P2 초안(Gemini 006 앱·Dockerfile·Helm·Gateway, `scripts/sync-endpoints.sh` 3단계 수정, `scripts/create-app-secret.sh`)의 사람 `git diff` 확인을 Claude의 정적 검사·정독 검증으로 대신한다. **범위는 이 P2 초안에 한함**(이후 초안은 다시 확인 요청). `terraform apply`·장애 주입·Docker Hub push·`git commit`·`git push`의 매번 사람 승인은 그대로 유지.
 
+5. **AIOps kubeconfig 발급 스크립트 이름 (2026-12-10 20:26 KST)**: `docs/EXECUTION_PROMPT.md` P3 5단계의 `scripts/make-kubeconfig.sh` 대신 **`scripts/make-ai-reader-config.sh`**로 둔다(`*kubeconfig*` deny 규칙은 그대로 유지). 원본 `../lab1/week14-incident/aiops/make-kubeconfig.sh`는 이름 때문에 Claude가 읽을 수 없으므로 **사용자가 `cp`로 복사**하고, Claude는 사본의 기본값을 `NS="${NS:-patchstep}"`로 수정·shellcheck·문서와 `.gitignore`의 이름 참조를 갱신한다. 발급 명령은 `NS=patchstep bash scripts/make-ai-reader-config.sh ai-reader 2h`(출력 `~/.kube/ai-reader.config`는 저장소 밖).
+
+6. **`ask` 목록 명령의 글 승인 (2026-12-10 20:48 KST)**: `.claude/settings.json` `ask` 목록 명령(`git commit/push`, `terraform init/plan/apply/destroy`, `tflint --init`, `kubectl apply/delete/rollout`, `helm upgrade/install`, `docker build/push`, `bash scripts/*`·`./scripts/*`, `agy`)은 하네스 확인 창과 별도로 **실행 전에 글로 먼저 승인**을 받는다(`cd … &&`로 이어 쓴 경우·검증용 읽기 트래픽 포함). 계기: P3 ②에서 `bash scripts/s1-curl-loop.sh`(정상 조회 10분)를 승인된 4단계 증거 수집의 일부로 보고 글 승인 없이 시작함. 결정 4(P2 diff 위임)는 P2로 종료.
+
 ## 단계 체크리스트
 - [x] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — 2026-12-10 14:30 KST 종료, 증거 커밋 41550bf push
 - [x] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) — 2026-12-10 17:05 KST 종료, 커밋 aa6b569 push → ★ 컷 1(항상 정지) 보고·대기
-- [ ] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) → ★ 컷 2(항상 정지) — D-05·D-06 증명 완료, 커밋·push 대기
+- [x] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) — 2026-12-10 20:21 KST 종료, 커밋 4f45b04·a484ec5 push → ★ 컷 2(항상 정지) 보고 → 전부 유지
 - [ ] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) → ★ 컷 3 전반(조건부)
 - [ ] P4-상 S2 + S1 잔여·AIOps (D-10, D-07) → ★ 컷 3 후반(조건부)
 - [ ] P4-하 S4 + S5 (D-12, D-13)
@@ -67,14 +72,34 @@
 - [x] ⑥-c S1-1 후 측정(worker-2 Stop/Start 승인): 감지→회복 **46.2초**(목표 ≤ 90초), 실패 18/27건, NodeNotReady 시각 = 회복 시각, 축출 전 복구(취소 이벤트) → `--mode=workers` 복원(upstream 2대) — `evidence/S1-node-failover.txt` 5~7절
 - [x] ⑦ kps 값·metrics-server 값·`create-grafana-secret.sh`(Claude) → 사람 diff → 사용자 Grafana Secret → kps 94.6.0(120초)·metrics-server 3.13.1(29초, kubelet 인증서 노드 자체 CA 확인 → `--kubelet-insecure-tls`) → sync 단계 5 → 차트 `serviceMonitor.enabled=true`(REVISION 3) → 수집 12잡 up, 메모리 최대 44.6% — 증거 6절
 - [x] ⑧ REPORT: 도식 2-1·3-1에 `Service/mariadb`+`Endpoints/mariadb`·Envoy Gateway 제어부 추가, 식별자 표 보완, SPOF 워커 행 실측 반영, 5-1·5-2 신규
-- [ ] ⑨ 커밋·push 승인 → ★ 컷 2(항상 정지)
+- [x] ⑨ 커밋 a484ec5 push 승인 → ★ 컷 2(항상 정지) 보고 → 사용자 결정 전부 유지
+
+## P3 진행 상세
+- [x] ① 컷 2 결정 확인: 전부 유지(AIOps·CI·Argo CD 수행), 결정 4(diff 위임) 종료
+- [x] ② `k8s/observability/slo-rules.yaml`(Claude, 기록 8·알림 3, 한 그룹 15s)·`grafana-dashboard.json`(Gemini 007, 패널 11)·`kps-values.yaml` group_wait 30s→10s·`tests/slo-rules.test.yaml`+`tests/slo-rules-test.sh`(promtool 단위 시험) → 정적 검사 전부 통과(그룹 분리로 값 흔들림 적발·수정) → 사람 diff → apply·대시보드 ConfigMap·`helm upgrade kps`(REVISION 2, 17초) → rules health=ok·group_wait 10s(37초 뒤 반영)·사이드카 로드 → 엣지 경유 10분 1,150건 전부 200, SLI 1·p95 9.7 ms·Valkey 96.7%, Patchstep 알림 0건 → `evidence/P3-observability-slo.txt` (Grafana 화면 캡처는 사용자 선택, 미첨부 시 미확인)
+- [ ] ③ CI: `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml`(Gemini 008 + Claude 수정 3건: `needs`·trivy 캐시·`.terraform` 제외) → actionlint 0·trivy 렌더링 rc=0 → [x] 사람 diff → [ ] P3 1차 커밋·push 승인 → [ ] Actions Green 캡처
+- [ ] ③ Argo CD 10.2.2(worker-1 사용률 61%·limits 84% → 일반 모드, dex·notifications·applicationset 끔 검토) → `k8s/argocd/patchstep-app.yaml`(`helm.releaseName: patchstep` 필수 — 차트 셀렉터가 `.Release.Name` 사용, `values.yaml` `image.tag: 4f45b04` 커밋) → 동기화·`git revert` 롤백 → `evidence/P3-cicd-argocd.txt`
+- [ ] ④ 접근 제어·RBAC → `evidence/P4-security-access.txt`
+- [ ] ⑤ AIOps 하네스(`scripts/make-ai-reader-config.sh`는 사용자가 복사해 둠, 미커밋 — NS 기본값 수정 대기)
+- [ ] ⑥ REPORT 4·5장 일부·커밋 → 컷 3(전반) 한 줄 알림
 
 ## 열린 문제
-- **`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴(P3 전 결정)**: `.gitignore`에는 `!scripts/make-kubeconfig.sh` 예외를 추가함. 그러나 `.claude/settings.json`의 `Read(**/*kubeconfig*)`·`Bash(cat *kubeconfig*)` deny 때문에 Claude가 이 스크립트를 Read/Edit할 수 없고, Gemini 훅도 막는다. 선택지: (a) 이름을 `scripts/make-ai-reader-config.sh`로 바꾸기(권장, deny 유지) (b) 이름 유지 + Bash `sed`로만 편집.
+- ~~`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴~~ → 해결: 사용자 추가 결정 5(이름 `scripts/make-ai-reader-config.sh`). P3에서 `.gitignore`의 `!scripts/make-kubeconfig.sh` 예외는 새 이름 기준으로 정리.
+- 엣지 80 허용: k6 Job(클러스터 안)은 워커 노드 IP로 edge에 도착 → P4 전 `http_allowed_cidrs` 또는 워커 IP 80 허용 필요(미반영).
+- ~~P3 CI 게이트: 차트 렌더링 trivy KSV-0125~~ → `.trivyignore.yaml`(id+paths `patchstep.yaml` 한정, 사유 기록)로 CI `rendered/` 검사에만 예외.
+- Grafana 파드 메모리 494Mi / limit 512Mi(11:42Z) — OOM 위험. Argo CD 설치 전 재점검(필요 시 kps 값 limit 상향 diff).
+- `PatchstepEgressSpike` 임계 1 MiB/s: S2에서 API·Valkey 파드 오탐 여부 기록(추정 최대 0.53 MB/s), S4 모의 송신은 약 2 MiB/s로 설계(`tests/s4-mock-sender.sh`).
+- Argo CD 전환 뒤 기존 Helm 릴리스 기록(`patchstep` REVISION 1~3)은 남는다 → 이후 `patchstep`에 `helm upgrade` 금지, 리포트에 기록.
 
 ## 미결 선택 (사용자 결정 대기, 급하지 않음)
 - Harness²(harness-kit) 방침 쪽 정렬 옵션 — 현재 구조 유지 중: (a) Gemini에 정적 검사 명령만 fullmatch로 허용(자기 점검 루프), (b) Gemini 지침을 보호 파일 `AGENTS.md`로 이동(agy 네이티브 로드). 설치된 `/harness` 스킬 사본이 키트보다 옛 버전(작업자 기본값 표기 불일치) → 쓸 계획이면 키트 `setup.py` 재실행.
 - `{{STUDENT_ID}}`·`{{NAME}}` 값: P7 zip 이름용, 미수신(P7 전까지).
+
+## 세션 인계 메모 (P2 → P3, 2026-12-10 20:26 KST)
+- 현재: **P3 착수 전**(컷 2 통과, 전부 유지). HEAD `a484ec5`(origin/main 동기) + 이 파일의 미커밋 변경(컷 2 결정·결정 5·인계 메모) → P3 첫 커밋에 함께 포함.
+- 클라우드 상태: CKS control 1 + worker 2(`worker_size=2`, 8 vCPU/16 GiB 전부 사용) + edge-nginx + db-mariadb. worker-1 `role=core-ops`(API 1·Envoy 1·Valkey·envoy-gateway·kps), worker-2 `role=workload`(API 1·Envoy 1·metrics-server). edge upstream = `--mode=workers`(워커 2대:30080). patchstep helm REVISION 3(이미지 `4f45b04`), kps 94.6.0(Grafana 30030·Prometheus 30090·Alertmanager 30093), 수집 12잡 up, 메모리 최대 44.6%(worker-1 limits 합 84%).
+- P3 순서(`docs/EXECUTION_PROMPT.md` P3 절): ① 컷 2 결정 확인(위 기록) ② `k8s/observability/slo-rules.yaml`(lab1 week13 확장: `interval: 15s`·`sre:sli_availability:ratio_rate5m`·p95·`PatchstepAvailabilityBurnRateHigh`·`PatchstepMariaDBHostDown`[`up{job="db-mariadb-node"} == 0`, `for: 30s`]·`PatchstepEgressSpike`)·`grafana-dashboard.json` → 사람 diff → 적용·`group_wait: 10s` 확인 → `evidence/P3-observability-slo.txt` ③ `.github/workflows/iac-sec-ci.yml`(apply 없음, Docker Hub 토큰은 Actions Secrets — 사용자 등록) → Actions Green, Argo CD 10.2.2 설치(메모리 85% 초과 시 core) → `k8s/argocd/patchstep-app.yaml`(`Endpoints/mariadb`·`NetworkPolicy/patchstep-egress-db` 관리 제외) → 동기화·`git revert` 롤백 → `evidence/P3-cicd-argocd.txt` ④ `sshd -T`·`sudo -l`·`ufw`·`nc -vz` 차단·`k8s/rbac/rbac-readonly.yaml`·`rbac-remediate.yaml`(`patchstep` ns)·`can-i` → `evidence/P4-security-access.txt` ⑤ AIOps: 사용자 `cp ../lab1/week14-incident/aiops/make-kubeconfig.sh scripts/make-ai-reader-config.sh` → NS 기본값 수정 → `ai-reader` 2h → `can-i` 5종, `aiops/CLAUDE.md`·`aiops/.claude/settings.json`·`scripts/masked-logs.sh`·`scripts/ai-diagnose.sh` → 사람 diff → 드라이런 ⑥ 기록·커밋 → 컷 3(전반) 한 줄 알림.
+- 주의: P2 diff 위임(결정 4)은 끝났으므로 P3 초안은 모두 사람 `git diff` 확인을 다시 받는다. Claude 세션은 `kubectl` Secret 생성·조회가 거부됨(Argo CD 초기 admin 비밀번호도 사용자가 별도 터미널에서 처리). kubectl 출력의 사설 IP는 증거 저장 시 마스킹.
 
 ## 세션 인계 메모 (P0 → P1, 2026-12-10 14:30 KST)
 - 현재: **P1 착수 전**. HEAD `41550bf`(origin/main 동기). 다음 세션은 P1 1단계부터(컷 없이 바로 진행, 컷 1은 P1 완료 직후 항상 정지).
@@ -90,5 +115,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P1 착수(새 세션): 리포트 1~2장 설계 초안(Gemini) + Terraform·Conftest·sync-endpoints.sh 초안 → 정적 검사 → 사람 git diff
-- P1 사용자 작업: 로컬 `terraform/terraform.tfvars` 작성(AI에 값 입력 금지)
+- P3 ③: P3 1차 커밋·push(승인 대기) → Actions Green 확인 → Argo CD 값·Application 초안 → 사람 diff.
+- P3 사용자 작업: `scripts/make-ai-reader-config.sh` 복사(`cp`), GitHub Actions Secrets(Docker Hub 토큰) 등록, Argo CD 초기 admin 비밀번호 확인·변경(별도 터미널), 각 초안 `git diff` 확인, 커밋·push 승인.

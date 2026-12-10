@@ -1,0 +1,254 @@
+# VPN 밖 공개 러너 — 정적 검사·빌드·스캔만 한다.
+# terraform apply·plan·kubectl·helm install은 절대 넣지 않는다(M-18).
+# Docker Hub 푸시는 workflow_dispatch + push_image=true + main에서만(사람 승인).
+
+name: iac-sec-ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      push_image:
+        description: "Docker Hub에 SHA 태그 이미지 푸시(사람이 직접 실행할 때만)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iac-sec-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.76.1@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c
+  GITLEAKS_URL: https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+  CONFTEST_URL: https://github.com/open-policy-agent/conftest/releases/download/v0.71.1/conftest_0.71.1_Linux_x86_64.tar.gz
+  CONFTEST_SHA256: c3f6b2a753bd56e377a1e51a95ae3e057f926f2e9139f7d5b5dfbbaf810f7985
+  IMAGE_REPO: docker.io/hyjunoh/patchstep-api
+
+jobs:
+  secrets:
+    name: 시크릿 전체 이력 검사
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 저장소 체크아웃(전체 이력)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks 설치 및 해시 검증
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          curl -fsSL "$GITLEAKS_URL" -o "$tmp_dir/gitleaks.tar.gz"
+          echo "${GITLEAKS_SHA256}  ${tmp_dir}/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp_dir/gitleaks.tar.gz" -C "$tmp_dir"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$tmp_dir/gitleaks" "$HOME/.local/bin/gitleaks"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/gitleaks" version
+
+      - name: gitleaks 전체 이력 검사
+        run: gitleaks detect --log-opts="--all" --redact --exit-code 1
+
+  iac:
+    name: IaC·차트·SLO 정적 검사
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Terraform 설치
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.1
+          terraform_wrapper: false
+
+      - name: Terraform 형식·초기화·구문 검사
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive -diff terraform/
+          terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly -no-color
+          terraform -chdir=terraform validate -no-color
+
+      - name: TFLint 설치
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: v0.66.0
+
+      - name: TFLint 초기화 및 검사
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tflint --chdir=terraform --init
+          tflint --chdir=terraform --recursive --format=compact
+
+      - name: conftest 설치 및 해시 검증
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          curl -fsSL "$CONFTEST_URL" -o "$tmp_dir/conftest.tar.gz"
+          echo "${CONFTEST_SHA256}  ${tmp_dir}/conftest.tar.gz" | sha256sum -c -
+          tar -xzf "$tmp_dir/conftest.tar.gz" -C "$tmp_dir"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$tmp_dir/conftest" "$HOME/.local/bin/conftest"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/conftest" --version
+
+      # 실제 plan(tfplan*)은 VPN 안 PC에서만 만들고 커밋하지 않는다 — CI는 커밋된 합성 fixture만 쓴다
+      - name: Conftest 정책 단위·fixture 검사
+        run: |
+          set -euo pipefail
+          conftest verify -p terraform/policies
+          conftest test -p terraform/policies terraform/policies/fixtures/sample-pass.json
+          shopt -s nullglob
+          fail_fixtures=(terraform/policies/fixtures/sample-fail-*.json)
+          if [ "${#fail_fixtures[@]}" -eq 0 ]; then
+            echo "위반 fixture 파일이 없음" >&2
+            exit 1
+          fi
+          for f in "${fail_fixtures[@]}"; do
+            if conftest test -p terraform/policies "$f"; then
+              echo "위반 fixture가 차단되지 않음: $f" >&2
+              exit 1
+            fi
+          done
+
+      - name: Helm 설치
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v3.22.0
+
+      - name: Helm 차트 린트 및 렌더링
+        run: |
+          set -euo pipefail
+          helm lint k8s/patchstep --set image.tag=0000000
+          mkdir -p rendered
+          helm template patchstep k8s/patchstep -n patchstep \
+            --set image.tag=0000000 \
+            --set hpa.enabled=true \
+            --set serviceMonitor.enabled=true > rendered/patchstep.yaml
+
+      # trivy-cache: 같은 job의 trivy 실행끼리 DB·검사 번들을 재사용하는 Docker 볼륨
+      - name: Trivy IaC·매니페스트 설정 검사
+        run: |
+          set -euo pipefail
+          for target in terraform app k8s; do
+            docker run --rm -v trivy-cache:/root/.cache -v "$PWD:/src:ro" -w /src "$TRIVY_IMAGE" \
+              config --skip-version-check --exit-code 1 --skip-dirs "**/.terraform" "$target"
+          done
+          docker run --rm -v trivy-cache:/root/.cache -v "$PWD:/src:ro" -w /src "$TRIVY_IMAGE" \
+            config --skip-version-check --exit-code 1 \
+            --ignorefile .trivyignore.yaml rendered
+
+      - name: SLO 규칙 정적·단위 시험
+        run: bash tests/slo-rules-test.sh
+
+  image:
+    name: 이미지 빌드·스캔·SBOM
+    # 시크릿·IaC 게이트가 실패하면 빌드·수동 푸시도 하지 않는다
+    needs: [secrets, iac]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 짧은 커밋 SHA 설정
+        run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      - name: 이미지 빌드 및 tar 저장
+        run: |
+          set -euo pipefail
+          docker build -t "${IMAGE_REPO}:${SHORT_SHA}" app
+          mkdir -p scan out
+          docker save -o scan/image.tar "${IMAGE_REPO}:${SHORT_SHA}"
+
+      # S5 전에는 기준 이미지의 Critical을 의도적으로 남긴다 — S5에서 --exit-code 1 --severity CRITICAL로 바꾼다
+      - name: Trivy 이미지 취약점 스캔(보고)
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$PWD/scan:/scan:ro" \
+            "$TRIVY_IMAGE" image \
+            --skip-version-check \
+            --input /scan/image.tar \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
+            --format table
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$PWD/scan:/scan:ro" \
+            -v "$PWD/out:/out" \
+            "$TRIVY_IMAGE" image \
+            --skip-version-check \
+            --input /scan/image.tar \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --exit-code 0 \
+            --format json \
+            --output /out/trivy-image.json
+
+      - name: Trivy 이미지 시크릿 스캔(차단)
+        run: |
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$PWD/scan:/scan:ro" \
+            "$TRIVY_IMAGE" image \
+            --skip-version-check \
+            --input /scan/image.tar \
+            --scanners secret \
+            --exit-code 1
+
+      - name: CycloneDX SBOM 생성 및 역추적 확인
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$PWD/scan:/scan:ro" \
+            -v "$PWD/out:/out" \
+            "$TRIVY_IMAGE" image \
+            --skip-version-check \
+            --input /scan/image.tar \
+            --format cyclonedx \
+            --output /out/sbom.cdx.json
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$PWD/out:/out" \
+            "$TRIVY_IMAGE" sbom \
+            --skip-version-check \
+            --severity CRITICAL \
+            --exit-code 0 \
+            /out/sbom.cdx.json
+
+      - name: 스캔 보고서·SBOM 아티팩트 업로드
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patchstep-api-${{ env.SHORT_SHA }}-scan
+          path: out/
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Docker Hub 로그인(수동 푸시 시)
+        if: github.event_name == 'workflow_dispatch' && inputs.push_image && github.ref == 'refs/heads/main'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: hyjunoh
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Docker Hub 이미지 푸시(수동 푸시 시)
+        if: github.event_name == 'workflow_dispatch' && inputs.push_image && github.ref == 'refs/heads/main'
+        run: docker push "${IMAGE_REPO}:${SHORT_SHA}"

@@ -1,0 +1,5 @@
+# trivy config 예외(사유 기록). CI iac job의 rendered/ 검사에만 --ignorefile로 쓴다.
+misconfigurations:
+  - id: KSV-0125
+    paths: ["patchstep.yaml"]
+    statement: "Docker Hub(docker.io) 이미지 사용 — 커밋 SHA 태그 고정, CI trivy image·SBOM·시크릿 검사로 보상 통제(사설 레지스트리 없음)"

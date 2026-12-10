@@ -1,0 +1,138 @@
+# P3-observability-slo — D-08 증거 (SLO 기록 규칙·알림 3종·Alertmanager·Grafana 대시보드)
+# 실제 IP·비밀 값 없음(VM 수집 대상은 클러스터 DNS 이름, 엣지 주소는 <EDGE_IP>). 시각은 UTC(괄호 안 KST).
+# 대상 파일: k8s/observability/slo-rules.yaml(Claude), k8s/observability/grafana-dashboard.json(Gemini 007 + Claude 대조),
+#            k8s/observability/kps-values.yaml(group_wait 10s, Claude), tests/slo-rules.test.yaml·tests/slo-rules-test.sh(Claude)
+# 클러스터: kube-prometheus-stack 94.6.0(Prometheus v3.16.0, Alertmanager v0.35.1, Grafana 13.4.0)
+
+## 1. 초안 미실행 정적 검사 (2026-12-10T11:36Z, 20:36 KST)
+$ promtool check rules (quay.io/prometheus/prometheus:v3.16.0, PrometheusRule spec.groups 추출본)
+  SUCCESS: 11 rules found                      # 기록 8 + 알림 3
+$ (읽기 전용) 각 규칙 식을 실제 Prometheus /api/v1/query로 평가 → 11개 모두 status=success(규칙 적용 전이라 알림 3종은 결과 0건)
+$ docker run aquasec/trivy:0.76.1 config --exit-code 1 k8s/observability    → rc=0 (Clean)
+$ gitleaks detect --no-git --source k8s/observability / tests                → no leaks found
+$ shellcheck tests/slo-rules-test.sh                                         → rc=0
+$ python json.load(grafana-dashboard.json)                                   → ok, 패널 11개·id 중복 없음·gridPos 겹침 없음·datasource uid=prometheus 단일
+$ 대시보드 PromQL 15개 ↔ Gemini 과제문 표 글자 단위 대조                           → 누락 0·추가 0
+$ CR 검사(5개 파일)                                                          → CR=0
+$ helm template kps(94.6.0) 이전 값 ↔ 새 값 렌더링 비교                           → 바뀐 리소스 1개(Secret alertmanager 설정), 복호화 diff:
+    33c33
+    <   group_wait: 30s
+    ---
+    >   group_wait: 10s
+
+## 2. 알림 규칙 단위 시험 — promtool test rules (합성 시계열, 장애 주입 없음)
+$ bash tests/slo-rules-test.sh      (2026-12-10T11:54:41Z)
+Checking slo-rules.rules.yaml
+  SUCCESS: 11 rules found
+Processing test file: slo-rules.test.yaml
+  SUCCESS
+rc=0
+# 시험 내용(tests/slo-rules.test.yaml):
+#  - PatchstepMariaDBHostDown: 60s부터 up=0 → 75s 미발화(pending) → 90s Firing (for 30s 정확), 주석 템플릿 일치
+#  - PatchstepEgressSpike: 135s부터 2 MiB/s 송신 → 165s 미발화 → 195s Firing(값 2MiB/s), S2 피크 수준 350 KB/s 파드는 끝까지 미발화
+#  - PatchstepAvailabilityBurnRateHigh: 20m부터 /api/v1 전부 503 → 21m 미발화 → 22m30s Firing(15분 에러율 16.71%) → 24m 26.79%
+#    /healthz 503(프로브)은 SLI에서 제외되어 장애 전 가용성 1, 장애 5분 뒤 0
+# 시험 중 적발: 기록 규칙과 알림을 다른 그룹에 두면 그룹끼리 독립 평가되어 24m 값이 실행마다 25.11%/26.79%로 달라짐
+#   (알림이 15초 전 기록값을 읽음) → 한 그룹(patchstep-slo)으로 합쳐 기록 규칙 뒤에 알림을 두자 3회 연속 26.79%로 고정
+
+## 3. 적용 (사람 git diff 확인 후 승인, 2026-12-10 20:40 KST)
+$ kubectl apply --dry-run=server -f k8s/observability/slo-rules.yaml
+prometheusrule.monitoring.coreos.com/patchstep-slo created (server dry run)
+$ kubectl apply -f k8s/observability/slo-rules.yaml                       (2026-12-10T11:40:35Z)
+prometheusrule.monitoring.coreos.com/patchstep-slo created
+$ kubectl -n monitoring create configmap patchstep-slo-dashboard --from-file=patchstep-slo.json=k8s/observability/grafana-dashboard.json \
+    --dry-run=client -o yaml | kubectl label --local -f - grafana_dashboard=1 app.kubernetes.io/part-of=patchstep -o yaml > <tmp>/dashboard-cm.yaml
+$ kubectl apply --dry-run=server -f <tmp>/dashboard-cm.yaml  → created (server dry run)
+$ kubectl apply -f <tmp>/dashboard-cm.yaml                   → configmap/patchstep-slo-dashboard created
+NAME                      DATA   LABELS
+patchstep-slo-dashboard   1      app.kubernetes.io/part-of=patchstep,grafana_dashboard=1
+$ helm upgrade kps prometheus-community/kube-prometheus-stack --version 94.6.0 -n monitoring -f k8s/observability/kps-values.yaml --wait --timeout 5m
+Release "kps" has been upgraded. ... REVISION: 2      rc=0 elapsed=17s   (2026-12-10T11:41:50Z)
+$ helm history kps -n monitoring
+REVISION  UPDATED                   STATUS      CHART                        DESCRIPTION
+1         Thu Dec 10 20:10:39 2026  superseded  kube-prometheus-stack-94.6.0 Install complete
+2         Thu Dec 10 20:41:50 2026  deployed    kube-prometheus-stack-94.6.0 Upgrade complete
+# 파드 재시작 없음(8개 파드 RESTARTS 0, 설정은 config-reloader가 다시 읽음)
+
+## 4. 적용 확인
+### 4-1. Prometheus /api/v1/rules?rule_group[]=patchstep-slo (2026-12-10T11:42:13Z)
+group patchstep-slo interval 15 rules 11 evalTime 0.0028s
+  recording sre:http_requests:rate5m                 health=ok
+  recording sre:http_errors:rate5m                   health=ok
+  recording sre:sli_availability:ratio_rate5m        health=ok
+  recording sre:sli_availability:ratio_rate15m       health=ok
+  recording sre:sli_availability:ratio_rate1h        health=ok
+  recording sre:sli_latency_p95:seconds_rate5m       health=ok
+  recording sre:valkey_hit:ratio_rate5m              health=ok
+  recording sre:pod_transmit_bytes:rate1m            health=ok
+  alerting  PatchstepAvailabilityBurnRateHigh        health=ok state=inactive for=60
+  alerting  PatchstepMariaDBHostDown                 health=ok state=inactive for=30
+  alerting  PatchstepEgressSpike                     health=ok state=inactive for=30
+
+### 4-2. Alertmanager group_wait 10s 반영 (/api/v2/status)
+# helm upgrade 직후(11:42:13Z) 조회에서는 아직 group_wait: 30s → Secret이 파드 볼륨에 반영되는 kubelet 동기화 지연
+$ kubectl logs alertmanager-...-0 -c config-reloader
+ts=2026-12-10T11:42:27.220Z level=info msg="Reload triggered" cfg_in=/etc/alertmanager/config/alertmanager.yaml.gz ...
+$ kubectl logs alertmanager-...-0 -c alertmanager
+time=2026-12-10T11:42:27.217Z level=INFO msg="Completed loading of configuration file" ...
+20:42:32 KST  group_wait: 10s                 # upgrade 후 37초에 반영
+$ (2026-12-10T11:54Z 재조회) version 0.35.1
+      group_by:
+      group_wait: 10s
+      group_interval: 5m
+      repeat_interval: 4h
+
+### 4-3. Grafana 대시보드 자동 등록 (사이드카)
+{"time": "2026-12-10T11:40:43.360540+00:00", "level": "INFO", "msg": "Writing /tmp/dashboards/patchstep-slo.json (ascii)"}
+{"time": "2026-12-10T11:40:43.568263+00:00", "level": "INFO", "msg": "None sent to http://localhost:3000/api/admin/provisioning/dashboards/reload. Response: 200 OK {\"message\":\"Dashboards config reloaded\"}"}
+# grafana 컨테이너 로그(직후 5분)에 dashboard·provision 오류/경고 0건
+# 화면 캡처: evidence/P3-grafana-slo.png (사용자 캡처, 주소창 IP 마스킹) — 미첨부 시 이 줄을 "미확인"으로 둔다
+
+## 5. 가용성 SLO 측정 — 엣지 경유 정상 조회 10분 (장애 주입 없음)
+# 본인 PC → VPN → edge-nginx(<EDGE_IP>:80) → NodePort 30080 → Envoy → patchstep-api, 1초 주기 2개 경로 동시
+$ bash scripts/s1-curl-loop.sh <tmp>/p3-baseline-manifest.csv /api/v1/manifest 600   (병렬)
+$ bash scripts/s1-curl-loop.sh <tmp>/p3-baseline-worlds.csv   /api/v1/worlds   600
+# 2026-12-10T11:43:54Z ~ 11:53:54Z (20:43:54 ~ 20:53:57 KST)
+요청 575건, 비 200 0건   (/api/v1/manifest, 엣지 기준 p50 20.5 ms · p95 40.1 ms)
+요청 575건, 비 200 0건   (/api/v1/worlds,   엣지 기준 p50 21.0 ms · p95 36.6 ms)
+
+### 5-1. PromQL (2026-12-10T11:54:21Z, 20:54:21 KST)
+PromQL> sre:http_requests:rate5m                  → 1.8877 req/s
+PromQL> sre:http_errors:rate5m                    → 0
+PromQL> sre:sli_availability:ratio_rate5m         → 1
+PromQL> sre:sli_availability:ratio_rate15m        → 1
+PromQL> sre:sli_availability:ratio_rate1h         → 1            # SLO 99.5% 이상(측정 창 안 5xx 0건)
+PromQL> sre:sli_latency_p95:seconds_rate5m        → 0.00968 s    # 앱 처리 p95 9.7 ms (목표 250 ms 미만)
+PromQL> sre:valkey_hit:ratio_rate5m               → 0.9665       # Valkey L2 히트율 96.7%
+PromQL> sre:pod_transmit_bytes:rate1m
+    {'namespace': 'patchstep', 'pod': 'patchstep-api-7b5f9dc59-g6tb2'} 2158.2
+    {'namespace': 'patchstep', 'pod': 'valkey-577989fc7c-clk9x'}      2330.1
+    {'namespace': 'patchstep', 'pod': 'patchstep-api-7b5f9dc59-s58wh'} 1270.6
+PromQL> up{job=~"edge-nginx-node|db-mariadb-node"}
+    {'instance': 'edge-nginx-node.monitoring.svc:9100', 'job': 'edge-nginx-node', 'vm': 'edge-nginx'} 1
+    {'instance': 'db-mariadb-node.monitoring.svc:9100', 'job': 'db-mariadb-node', 'vm': 'db-mariadb'} 1
+PromQL> sum by (route,status) (increase(patchstep_http_requests_total{namespace="patchstep",job="patchstep-api"}[15m]))
+    {'route': '/healthz', 'status': '200'} 360
+    {'route': '/api/v1/manifest', 'status': '200'} 584.7
+    {'route': '/metrics', 'status': '200'} 120
+    {'route': '/api/v1/worlds', 'status': '200'} 582.8
+PromQL> ALERTS{alertname=~"Patchstep.*"}          → 0건(정상 상태에서 오탐 없음)
+
+### 5-2. 측정 창 10분 집계 (time=2026-12-10T11:54:00Z)
+PromQL> min_over_time(sre:sli_availability:ratio_rate5m[10m])   → 1
+PromQL> max_over_time(sre:sli_latency_p95:seconds_rate5m[10m])  → 0.0198 s
+PromQL> max_over_time(sre:pod_transmit_bytes:rate1m[10m])
+    patchstep-api-…-g6tb2 3126.1 / valkey-… 2550.8 / patchstep-api-…-s58wh 3146.9   # 1 RPS×2 경로에서 파드당 최대 약 3.1 KB/s
+                                                                                  # → EgressSpike 임계 1 MiB/s의 약 1/335
+
+### 5-3. Alertmanager /api/v2/alerts (2026-12-10T11:54Z)
+    Watchdog none active receivers= ['null'] startsAt= 2026-12-10T11:12:29.230Z     # Prometheus → Alertmanager 경로 정상(점검용 상시 알림)
+
+## 6. 판정 (D-08)
+- kube-prometheus-stack·node_exporter(VM 2대 up=1)·SLO 기록 규칙 8개·알림 3종: 적재 health=ok, 평가 주기 15s — 충족
+- 가용성 SLO ≥ 99.5%: 정상 부하 10분(1,150건) 동안 ratio_rate5m 최솟값 1, ratio_rate1h 1 — 충족(장애 시 SLI 변화는 S1·S2에서 측정)
+- Alertmanager: group_wait 10s 반영, Watchdog active로 수신 경로 확인 — 충족
+- PatchstepMariaDBHostDown·PatchstepEgressSpike 실제 Firing·감지 지연: P4 S1-3(DB VM 소실)·S4(모의 송신)에서 실측한다.
+  P3에서는 promtool 단위 시험으로 설계 시각(for 30s → 90s, 2 MiB/s → 195s 이내)을 확인했다.
+- 알려진 한계: 앱 지표 SLI는 앱 파드가 모두 죽으면 실패를 세지 못한다(S1 워커 급정지) → 엣지 curl 로그로 보완.
+  Grafana 파드 메모리 494Mi / limit 512Mi(2026-12-10T11:42Z) — OOM 위험, Argo CD 설치 전 재점검.

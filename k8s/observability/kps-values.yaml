@@ -3,7 +3,8 @@
 #   - worker-1(role=core-ops) 배치, edge-nginx·db-mariadb VM node-exporter(9100) 수집 잡 추가
 #   - Grafana 관리자 비밀번호: --set 대신 사용자가 만든 Secret/grafana-admin 참조(scripts/create-grafana-secret.sh)
 # 설치: helm install kps prometheus-community/kube-prometheus-stack --version 94.6.0 -n monitoring -f k8s/observability/kps-values.yaml
-# SLO 규칙·대시보드·알림 경로는 P3에서 추가한다.
+# P3: SLO 규칙은 k8s/observability/slo-rules.yaml(PrometheusRule), 대시보드는 grafana-dashboard.json(ConfigMap, 라벨 grafana_dashboard=1)로
+#     따로 적용한다. 이 파일은 Alertmanager group_wait만 30s → 10s로 줄였다(S1 DB 소실 감지 ≤ 1.5분 목표).
 
 # CKS(kubeadm 기본)에서 수집이 실패하는 제어부 대상은 끈다(노이즈 알림 방지)
 kubeEtcd:
@@ -91,7 +92,8 @@ alertmanager:
     route:
       receiver: "null"
       group_by: ["alertname", "namespace"]
-      group_wait: 30s
+      # 첫 알림 묶음 대기. 기본 30s는 S1 DB 소실 감지 예산(약 1.5분)을 많이 써서 10s로 줄인다
+      group_wait: 10s
       group_interval: 5m
       repeat_interval: 4h
       routes:

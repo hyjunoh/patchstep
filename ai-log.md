@@ -135,3 +135,19 @@
 - AI 결과 요약: Grafana 비밀번호를 `--set` 대신 사용자가 만든 Secret만 참조하도록 바꿨고, metrics-server `--kubelet-insecure-tls`는 근거를 실측한 뒤 넣었다.
 - 확인 방법: `helm template` 렌더링 대조(nodeSelector 6종·NodePort 3종·Grafana `secretKeyRef grafana-admin`·기본 비밀번호 문자열 0건·retention 2d), `openssl s_client`로 kubelet 서빙 인증서 발급자 확인(노드 자체 CA) 후 플래그 결정, 설치 뒤 Prometheus targets API(12잡 up)·PromQL·`kubectl top`, 사람 diff 확인. REPORT 수치는 증거 파일 값과 대조.
 - 판정: **맞음** (값 파일·스크립트는 실행 전 검증과 설치 결과가 일치). 단, 작성 중 Claude 실수 2건은 커밋 전 적발: ① 증거 첨부 필터가 405·404 결과 줄의 명령 줄만 지움(즉시 복원) ② Windows Python 표준 출력 리다이렉트로 증거 파일에 CR 14개 유입(바이트 검사로 적발·제거 — P1 CRLF 재발 방지는 파일 쓰기만 다뤘고 표준 출력 경로는 빠져 있었음, 이후 증거 첨부 뒤 CR 검사를 상시 실행).
+
+### [P3] SLO 기록 규칙·알림 3종·Grafana 대시보드 (2026-12-10 20:40)
+- 사용 모델: Claude (`k8s/observability/slo-rules.yaml`·`kps-values.yaml` group_wait·`tests/slo-rules.test.yaml`·`tests/slo-rules-test.sh` 단독 작성) / Gemini (`scripts/agy-draft.py` 호출 007, `--out k8s/observability/grafana-dashboard.json`, 108초, 도구 4회·거부 0·`--out` 밖 변경 0)
+- 맡긴 일: Gemini — 패널 11개·PromQL 15개를 표로 지정한 SLO 대시보드 JSON. Claude — W13 규칙을 앱 실지표(`patchstep_http_requests_total` 등, job `patchstep-api`)로 이식, 99.5% 번레이트·DB VM 소실·파드 송신 급증 알림, promtool 단위 시험
+- AI 결과 요약: 대시보드는 지정한 식·임계·단위·격자를 그대로 반영. 규칙은 /healthz·/metrics를 SLI에서 빼고, 송신 임계(1 MiB/s)를 평상시 실측·S2 추정치로 근거화
+- 확인 방법: promtool `check rules`(11개)·`test rules`, 실제 Prometheus 읽기 전용 쿼리로 11개 식 평가, 대시보드 JSON 파싱·id/격자/datasource 검사·PromQL 15개 글자 대조, trivy config·gitleaks·shellcheck·CR, kps 렌더링 비교(Alertmanager 설정 group_wait 1줄) → 사람 `git diff` 확인 → apply·helm upgrade → `/api/v1/rules` health=ok·`/api/v2/status` group_wait 10s·사이드카 로드 → 엣지 경유 10분 1,150건 SLI 1(`evidence/P3-observability-slo.txt`)
+- 판정: Gemini 대시보드 **맞음**(대조 불일치 0). Claude 규칙 **틀림** 1건(단위 시험에서 적발, 적용 전)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 기록 규칙(`patchstep-sli`)과 알림(`patchstep-slo-alerts`)을 다른 그룹에 둬, 같은 입력인데 24분 시점 번레이트 값이 실행마다 25.11%/26.79%로 달라짐 → 그룹끼리 독립 평가되어 알림이 최대 15초 전 기록값을 읽은 것(실제 Prometheus도 같음). 한 그룹 `patchstep-slo`에서 기록 규칙 뒤에 알림을 두자 3회 연속 26.79%(손계산 26.7%)로 고정. 재발 방지: 기록 규칙을 참조하는 알림은 같은 그룹 뒤쪽에 두고, 알림 시험은 같은 입력으로 여러 번 돌려 값이 고정되는지 본다.
+
+### [P3] GitHub Actions CI 워크플로·trivy 예외 초안 (2026-12-10 20:50)
+- 사용 모델: Gemini (`scripts/agy-draft.py` 호출 008, `--out .github/workflows/iac-sec-ci.yml .trivyignore.yaml`, 131초, 도구 12회·거부 0·`--out` 밖 변경 0) / Claude (과제문의 액션 SHA·다운로드 해시를 `git ls-remote`·릴리스 체크섬으로 사전 확인, `.trivyignore.yaml` 경로 형식을 trivy 0.76.1로 사전 시험, 정독·수정)
+- 맡긴 일: gitleaks 전체 이력 → fmt·init·validate → tflint → conftest(통과 fixture 1·위반 fixture 4 차단) → helm lint·template → trivy config 4곳(KSV-0125만 렌더링 결과에서 예외) → promtool SLO 시험 / 이미지 빌드·trivy image(S5 전 보고만)·시크릿 차단·CycloneDX SBOM 아티팩트 / Docker Hub 푸시는 `workflow_dispatch`+`push_image`+main에서만
+- AI 결과 요약: 고정 SHA·해시·URL·금지 항목(apply·plan·kubectl·docker.sock·`pull_request_target`)은 지시대로 반영
+- 확인 방법: actionlint 1.7.12(연동 shellcheck 동작을 SC2086 카나리로 확인) 0건, YAML 파싱, gitleaks, CR, 저장소 `.trivyignore.yaml`로 렌더링 결과 trivy rc=0 → 사람 `git diff` 확인 → (push 뒤) Actions 실행 결과
+- 판정: **틀림** 1건 + 보완 2건(정독에서 적발, 실행 전)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: ① `image` job에 `needs`가 없어 gitleaks·IaC 게이트가 실패해도 수동 푸시가 진행될 수 있었음(Gemini가 "가정"으로만 적고 반영하지 않음) → `needs: [secrets, iac]`. ② trivy 7회 실행이 매번 DB를 새로 받음 → job 안 공유 볼륨 `trivy-cache`. ③ 같은 job에서 `terraform init`이 만든 `.terraform/`이 trivy config 대상에 들어감 → `--skip-dirs "**/.terraform"`. 재발 방지: CI 과제문에 "배포·푸시 단계는 모든 게이트 job 뒤(`needs`)"를 명시한다.

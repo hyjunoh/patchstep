@@ -1,0 +1,131 @@
+# Patchstep SLO 규칙 단위 시험 (promtool test rules, 합성 시계열 — 클러스터·장애 주입 없음)
+# 실행: bash tests/slo-rules-test.sh  (k8s/observability/slo-rules.yaml의 spec.groups를 꺼내 slo-rules.rules.yaml로 만든 뒤 검사)
+# 목적: 알림 3종이 설계한 시각에 Firing이 되고, 설계상 울리면 안 되는 입력(/healthz 5xx, S2 수준 송신)에는 울리지 않음을 보인다.
+rule_files:
+  - slo-rules.rules.yaml
+evaluation_interval: 15s
+
+tests:
+  # 1) S1 DB VM 소실: 60s부터 up=0 → 60s pending → for 30s → 90s Firing
+  - name: PatchstepMariaDBHostDown
+    interval: 15s
+    input_series:
+      - series: 'up{job="db-mariadb-node", instance="db-mariadb-node.monitoring.svc:9100", vm="db-mariadb"}'
+        values: '1 1 1 1 0x10'
+      - series: 'up{job="edge-nginx-node", instance="edge-nginx-node.monitoring.svc:9100", vm="edge-nginx"}'
+        values: '1x14'
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: PatchstepMariaDBHostDown
+        exp_alerts: []
+      - eval_time: 75s
+        alertname: PatchstepMariaDBHostDown
+        exp_alerts: []
+      - eval_time: 90s
+        alertname: PatchstepMariaDBHostDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              scenario: S1
+              job: db-mariadb-node
+              instance: db-mariadb-node.monitoring.svc:9100
+              vm: db-mariadb
+            exp_annotations:
+              summary: "db-mariadb VM node-exporter 수집 실패(호스트 소실 의심)"
+              description: "db-mariadb-node.monitoring.svc:9100 up == 0이 30초 넘게 이어졌다. 런북: 백업 확인 → terraform plan/apply → restore.sh → sync-endpoints.sh."
+
+  # 2) S4 송신 급증: mock-sender가 135s부터 2 MiB/s(15초당 31457280 B) 송신 → 늦어도 165s pending → 195s Firing
+  #    S2 피크 수준(API 파드 약 350 KB/s)은 끝까지 울리지 않아야 한다.
+  - name: PatchstepEgressSpike
+    interval: 15s
+    input_series:
+      - series: 'container_network_transmit_bytes_total{namespace="patchstep", pod="mock-sender", interface="eth0"}'
+        values: '0+1000x8 31465280+31457280x12'
+      - series: 'container_network_transmit_bytes_total{namespace="patchstep", pod="patchstep-api-s2peak", interface="eth0"}'
+        values: '0+5250000x21'
+    alert_rule_test:
+      - eval_time: 120s
+        alertname: PatchstepEgressSpike
+        exp_alerts: []
+      - eval_time: 165s
+        alertname: PatchstepEgressSpike
+        exp_alerts: []
+      - eval_time: 195s
+        alertname: PatchstepEgressSpike
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              scenario: S4
+              namespace: patchstep
+              pod: mock-sender
+            exp_annotations:
+              summary: "patchstep 파드 송신 급증(1 MiB/s 초과)"
+              description: "mock-sender 송신 2MiB/s가 30초 넘게 1 MiB/s를 넘었다. 차단 전 증거 보존 → NetworkPolicy/patchstep-egress-allow 적용."
+      - eval_time: 300s
+        alertname: PatchstepEgressSpike
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              scenario: S4
+              namespace: patchstep
+              pod: mock-sender
+            exp_annotations:
+              summary: "patchstep 파드 송신 급증(1 MiB/s 초과)"
+              description: "mock-sender 송신 2MiB/s가 30초 넘게 1 MiB/s를 넘었다. 차단 전 증거 보존 → NetworkPolicy/patchstep-egress-allow 적용."
+    promql_expr_test:
+      # S2 피크 수준 파드는 350 KB/s(임계의 약 1/3)로 기록된다
+      - expr: round(sre:pod_transmit_bytes:rate1m{pod="patchstep-api-s2peak"})
+        eval_time: 300s
+        exp_samples:
+          - labels: '{namespace="patchstep", pod="patchstep-api-s2peak"}'
+            value: 350000
+
+  # 3) 가용성 번레이트: 5 RPS 정상 20분 → 20분부터 /api/v1 요청 전부 503
+  #    /healthz 503(프로브)은 SLI에서 빠져야 하므로 장애 전 가용성은 1이다.
+  - name: PatchstepAvailabilityBurnRateHigh
+    interval: 15s
+    input_series:
+      - series: 'patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", method="GET", route="/api/v1/manifest", status="200"}'
+        values: '0+75x80 6000x40'
+      - series: 'patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", method="GET", route="/api/v1/manifest", status="503"}'
+        values: '0x80 75+75x39'
+      - series: 'patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", method="GET", route="/healthz", status="503"}'
+        values: '0+15x120'
+    promql_expr_test:
+      - expr: sre:sli_availability:ratio_rate5m
+        eval_time: 19m
+        exp_samples:
+          - labels: 'sre:sli_availability:ratio_rate5m'
+            value: 1
+      - expr: sre:sli_availability:ratio_rate5m
+        eval_time: 29m
+        exp_samples:
+          - labels: 'sre:sli_availability:ratio_rate5m'
+            value: 0
+    # 장애 시작(20m) 뒤 약 1.1분에 15분 창이 7.2%를 넘고 for 1m → 21m~22m30s 사이에 Firing(탐지 ≤ 2.5분)
+    alert_rule_test:
+      - eval_time: 19m
+        alertname: PatchstepAvailabilityBurnRateHigh
+        exp_alerts: []
+      - eval_time: 21m
+        alertname: PatchstepAvailabilityBurnRateHigh
+        exp_alerts: []
+      - eval_time: 22m30s
+        alertname: PatchstepAvailabilityBurnRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: availability
+            exp_annotations:
+              summary: "patchstep-api 가용성 SLO(99.5%) 에러 버짓을 빠르게 소진 중"
+              description: "15분 에러율 16.71%. 15분·5분 창 모두 번레이트 14.4배(에러율 7.2%)를 넘었다. 요청이 없으면 울리지 않는다."
+      # 손계산: 장애 4분 / 15분 창 ≈ 26.7% (22m30s는 2.5분 / 15분 ≈ 16.7%)
+      - eval_time: 24m
+        alertname: PatchstepAvailabilityBurnRateHigh
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              slo: availability
+            exp_annotations:
+              summary: "patchstep-api 가용성 SLO(99.5%) 에러 버짓을 빠르게 소진 중"
+              description: "15분 에러율 26.79%. 15분·5분 창 모두 번레이트 14.4배(에러율 7.2%)를 넘었다. 요청이 없으면 울리지 않는다."

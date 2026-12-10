@@ -1,0 +1,110 @@
+# Patchstep SLO 기록 규칙·알림 3종 (kube-prometheus-stack 94.6.0, PrometheusRule)
+# 출처: 강의 자산 ../lab1/week13-sre/k8s/slo-rules.yaml(podinfo, SLO 99%)을 다음처럼 바꿨다.
+#   - 지표: 앱 소스(app/main.py) 기준 patchstep_http_requests_total{method,route,status},
+#           patchstep_http_request_duration_seconds_bucket{route,le}, patchstep_cache_requests_total{key,result}
+#   - 대상: job="patchstep-api"(ServiceMonitor), namespace="patchstep"
+#   - SLO 99.5%(실습 목표, 30일 에러 버짓 0.5%), 평가 주기 15s
+#   - 알림: 가용성 번레이트(99.5%) · DB VM 소실(S1) · 파드 송신 급증(S4)
+# SLI 대상은 사용자 요청 경로(/api/v1/*)만이다. /healthz(kubelet 프로브)·/metrics(수집)·/fault_injection(운영)은 뺀다.
+# 성공 = 5xx가 아닌 응답. 401(토큰 없는 POST)·404는 클라이언트 오류라 실패로 세지 않는다.
+# 한계: 앱 파드가 모두 죽으면 요청이 앱에 닿지 않아 이 SLI에 실패가 잡히지 않는다(S1 워커 급정지).
+#       그 구간은 엣지 경유 1초 curl 로그(scenarios/S1-outage)로 잰다.
+# 적용: kubectl apply -f k8s/observability/slo-rules.yaml  (Argo CD 관리 밖 — 클러스터 관측 애드온, monitoring ns)
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: patchstep-slo
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: patchstep
+spec:
+  groups:
+    # 기록 규칙과 알림을 한 그룹에 둔다. 그룹 안의 규칙은 위에서부터 차례로 평가되므로 번레이트 알림이
+    # 같은 평가 시각의 기록 규칙 값을 읽는다(그룹을 나누면 그룹끼리 따로 돌아 최대 15초 전 값을 읽는다 — promtool 시험에서 확인).
+    - name: patchstep-slo
+      interval: 15s
+      rules:
+        # --- 기록 규칙: 대시보드·알림·리포트에서 같은 식을 쓰도록 미리 계산한다 ---
+        - record: sre:http_requests:rate5m
+          expr: sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+"}[5m]))
+        - record: sre:http_errors:rate5m
+          expr: sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+", status=~"5.."}[5m])) or vector(0)
+        - record: sre:sli_availability:ratio_rate5m
+          expr: |
+            1 - (
+              (sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+", status=~"5.."}[5m])) or vector(0))
+              /
+              sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+"}[5m]))
+            )
+        - record: sre:sli_availability:ratio_rate15m
+          expr: |
+            1 - (
+              (sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+", status=~"5.."}[15m])) or vector(0))
+              /
+              sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+"}[15m]))
+            )
+        # 리포트의 "SLO ≥ 99.5% 달성" 판정용 긴 창(Prometheus retention 2d라 30일 창은 쓰지 않는다)
+        - record: sre:sli_availability:ratio_rate1h
+          expr: |
+            1 - (
+              (sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+", status=~"5.."}[1h])) or vector(0))
+              /
+              sum(rate(patchstep_http_requests_total{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+"}[1h]))
+            )
+        - record: sre:sli_latency_p95:seconds_rate5m
+          expr: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(patchstep_http_request_duration_seconds_bucket{namespace="patchstep", job="patchstep-api", route=~"/api/v1/.+"}[5m])))
+        # Valkey L2 히트율(hit / (hit + miss)). VALKEY_BYPASS=true(S2 개선 전)이면 bypass만 늘어 값이 없다.
+        - record: sre:valkey_hit:ratio_rate5m
+          expr: |
+            sum(rate(patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result="hit"}[5m]))
+            /
+            sum(rate(patchstep_cache_requests_total{namespace="patchstep", job="patchstep-api", result=~"hit|miss"}[5m]))
+        # 파드별 송신 바이트/초(cAdvisor, kubelet 수집 주기 10s). S4 송신 급증 대시보드·리포트용
+        - record: sre:pod_transmit_bytes:rate1m
+          expr: sum by (namespace, pod) (rate(container_network_transmit_bytes_total{namespace="patchstep"}[1m]))
+
+        # --- 알림 규칙: 사용자가 겪는 증상(가용성)과 두 시나리오의 탐지 신호(S1 DB 소실, S4 송신 급증)만 둔다 ---
+        # 번레이트 14.4배 = 30일 버짓의 2%를 1시간에 소진하는 속도. 에러율 > 14.4 × (1 - 0.995) = 7.2%
+        # 실무 표준은 1시간·5분 창이지만, 시나리오 장애 창이 3분이라 W13처럼 15분·5분 창으로 줄였다.
+        - alert: PatchstepAvailabilityBurnRateHigh
+          expr: |
+            (1 - sre:sli_availability:ratio_rate15m) > (14.4 * 0.005)
+            and
+            (1 - sre:sli_availability:ratio_rate5m) > (14.4 * 0.005)
+          for: 1m
+          labels:
+            severity: page
+            slo: availability
+          annotations:
+            summary: "patchstep-api 가용성 SLO(99.5%) 에러 버짓을 빠르게 소진 중"
+            description: "15분 에러율 {{ $value | humanizePercentage }}. 15분·5분 창 모두 번레이트 14.4배(에러율 7.2%)를 넘었다. 요청이 없으면 울리지 않는다."
+
+        # S1 MariaDB VM 소실(U-05-3). edge/db VM node-exporter는 scripts/sync-endpoints.sh 단계 5의 Endpoints로 수집한다.
+        # 감지 예상: VM 삭제 → 다음 수집 실패(≤ 30s) → for 30s → 평가(≤ 15s) → Alertmanager group_wait 10s ≈ 1.5분
+        - alert: PatchstepMariaDBHostDown
+          expr: up{job="db-mariadb-node"} == 0
+          for: 30s
+          labels:
+            severity: page
+            scenario: S1
+          annotations:
+            summary: "db-mariadb VM node-exporter 수집 실패(호스트 소실 의심)"
+            description: "{{ $labels.instance }} up == 0이 30초 넘게 이어졌다. 런북: 백업 확인 → terraform plan/apply → restore.sh → sync-endpoints.sh."
+
+        # S4 비정상 외부 송신. 임계 1 MiB/s(파드별, 1분 평균):
+        #   - 평상시 실측 0.1~1.0 KB/s/파드(2026-12-10 20:30 KST, 부하 없음)
+        #   - S2 피크 추정: 480 RPS × (본문 평균 약 1.1 KB + 헤더·TCP 약 0.3 KB) ≈ 0.67 MB/s를 API 파드 2개 이상이 나눠 보낸다
+        #     → 파드당 약 0.34 MB/s, Valkey 파드는 히트 시 최대 약 0.53 MB/s(임계의 절반 수준). S2에서 오탐이 나면 기록하고 조정한다.
+        #   - S4 모의 송신(tests/s4-mock-sender.sh, P4)은 이 임계를 넘도록 약 2 MiB/s로 보낸다
+        #     → rate[1m]가 약 30초 뒤 임계 초과 + for 30s + 평가 ≤ 15s + group_wait 10s ≈ 1.5분(목표 탐지 ≤ 2분)
+        - alert: PatchstepEgressSpike
+          expr: sum by (namespace, pod) (rate(container_network_transmit_bytes_total{namespace="patchstep"}[1m])) > 1048576
+          for: 30s
+          labels:
+            severity: page
+            scenario: S4
+          annotations:
+            summary: "patchstep 파드 송신 급증(1 MiB/s 초과)"
+            description: "{{ $labels.pod }} 송신 {{ $value | humanize1024 }}B/s가 30초 넘게 1 MiB/s를 넘었다. 차단 전 증거 보존 → NetworkPolicy/patchstep-egress-allow 적용."
