@@ -26,7 +26,9 @@ api:
     VALKEY_PORT: "6379"
     CACHE_TTL_SECONDS: "30"
     VALKEY_TIMEOUT_MS: "500"
-    VALKEY_BYPASS: "false"
+    # S2 개선 전 측정(P4-상): "true"면 Valkey 조회·저장을 모두 건너뛴다(앱 /metrics result="bypass").
+    # S2 개선 단계에서 "false"(L2 TTL 30s)로 되돌리는 커밋을 push한다 — 파드 템플릿이 바뀌어 롤링 재배포된다.
+    VALKEY_BYPASS: "true"
     FAULT_INJECTION_ENABLED: "true"
 
 # DB_PASSWORD, SIGNING_KEY, DEPLOY_TOKEN 키를 보유한 사전 생성 Secret 이름

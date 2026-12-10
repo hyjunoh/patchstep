@@ -1,0 +1,105 @@
+# Patchstep(패치스텝) P4-상 S2 성장 시나리오 k6 실행용 Namespace 및 Job 매니페스트
+# - 직접 kubectl apply 하지 않고 scripts/s2-run-k6.sh에서 자리표시자(__JOB_NAME__, __TARGET_URL__)를 치환해 적용한다.
+# - 스크립트 본문은 실행 스크립트가 tests/k6-s2.js로 생성하는 ConfigMap/k6-s2-script를 /scripts에 읽기 전용 마운트한다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: loadtest
+  labels:
+    app.kubernetes.io/part-of: patchstep-loadtest
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __JOB_NAME__
+  namespace: loadtest
+  labels:
+    app.kubernetes.io/name: k6-s2
+    app.kubernetes.io/part-of: patchstep-loadtest
+spec:
+  # 임계값 실패(종료 코드 99) 시 재시도하지 않고 즉시 결과를 수집한다.
+  backoffLimit: 0
+  # 완료·실패 후 1시간 뒤 자동 정리(실행 스크립트에서 수동 삭제하지 않음).
+  ttlSecondsAfterFinished: 3600
+  # 7분 30초 시나리오 + 여유 시간을 감안한 상한(15분).
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: k6-s2
+        app.kubernetes.io/part-of: patchstep-loadtest
+    spec:
+      restartPolicy: Never
+      # 부하 발생기는 worker-1(role=core-ops)에 둔다(EXECUTION_PROMPT P4-상 1단계). worker-1에는 관측·Argo CD 외에
+      # API 파드 1·Envoy 1·Valkey도 있어 k6와 CPU·메모리를 나눠 쓴다 — 노드·k6 CPU를 함께 기록하고 한계로 적는다(교차 검토 H-01).
+      nodeSelector:
+        role: core-ops
+      # 쿠버네티스 API 접근이 필요 없으므로 서비스어카운트 토큰 자동 마운트를 끈다.
+      automountServiceAccountToken: false
+      # trivy config 통과 기준 보안 컨텍스트(공식 grafana/k6 이미지 기본 비루트 UID/GID 12345)
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 12345
+        runAsGroup: 12345
+        fsGroup: 12345
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: k6
+          # 공식 Docker Hub grafana/k6 최신 안정 버전 고정(latest 금지)
+          # 태그 + 인덱스 digest 고정(Claude 추가, docker buildx imagetools inspect 2026-12-11 확인, 기본 UID 12345 확인)
+          image: grafana/k6:2.4.0@sha256:d41bb79cd8de5a7ad619b53570e3712633e8bff0937010a5c6c57a4747e7a276
+          imagePullPolicy: IfNotPresent
+          command:
+            - k6
+          args:
+            - run
+            - --quiet
+            # k6 기본값은 익명 사용 통계를 외부로 보낸다 — 부하 시험과 무관한 외부 송신을 끈다(Claude 추가, k6 2.4.0 --help 확인).
+            - --no-usage-report
+            - /scripts/k6-s2.js
+          env:
+            - name: TARGET_URL
+              # 실행 스크립트가 실제 주소를 메모리에서 치환한다(저장소에 실제 주소 미기록).
+              value: "__TARGET_URL__"
+          # worker-1(약 2 vCPU, 4 GiB)은 관측·Argo CD 상주로 평소 메모리 약 71~73% 사용 중이므로
+          # 여유 메모리(약 1 GiB) 안에서 OOM·노드 압박을 막기 위해 requests 256Mi / limits 512Mi로 제한한다.
+          # CPU 상한은 1000m — 같은 노드의 API·Envoy 몫을 남긴다(교차 검토 H-01, 초안 1500m).
+          resources:
+            requests:
+              cpu: 500m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 12345
+            runAsGroup: 12345
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: k6-script
+              mountPath: /scripts
+              readOnly: true
+            # readOnlyRootFilesystem 환경에서 k6가 임시 파일이나 설정 캐시를 쓸 수 있도록 emptyDir 제공
+            - name: tmp
+              mountPath: /tmp
+            - name: k6-home
+              mountPath: /home/k6
+      volumes:
+        - name: k6-script
+          configMap:
+            name: k6-s2-script
+            defaultMode: 0444
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: k6-home
+          emptyDir:
+            sizeLimit: 64Mi

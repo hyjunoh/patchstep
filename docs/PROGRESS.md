@@ -24,6 +24,11 @@
 
 7. **Gemini 협업 분담 (2026-12-10 23:11 KST)**: 사용자 지적("작업 부담이 모두 claude로…") 뒤 확정·유지. ① 보호 파일이 아닌 초안(스크립트·매니페스트·k6·리포트·포스트모템)은 Gemini 초안 → Claude 정적 검사·사실 대조 → 사람 diff ② Claude 단독 작성물(보호 파일·GitOps·RBAC·정책·급한 수정)은 적용·커밋 전에 Gemini 교차 검토 1회(`docs/reviews/<단계>-gemini-review.md`, Claude 확인 결과 표) ③ 명령 실행·디버깅·실측 증거는 Claude. 첫 교차 검토(009)에서 14건 중 14건 채택·부분 채택.
 
+8. **P4-상 S2 준비 결정 (2026-12-11 01:47 KST)**:
+   - ① 엣지 80은 "절충안"으로 한다. 사용자가 `terraform/terraform.tfvars`의 `http_allowed_cidrs`에 워커 2대 `/32`를 **추가 완료**했다(01:47 KST 전달, Claude 미열람). Claude는 `cloud-init.tftpl` 워커 80 허용을 추가하며, 이 규칙은 P5 재생성부터 동작한다. P5 재생성 뒤 tfvars의 수동 `/32`를 제거한다.
+   - ② k6 Job 로그는 **저장 전에 요약**한다. `Request Failed` 경고 줄은 개수, 오류 종류별 개수, 앞 10줄 표본만 남기고 나머지 줄은 마스킹 후 그대로 둔다.
+   - ③ S2 타임라인 라벨은 **`부하시작`·`부하종료`**로 한다(`docs/EXECUTION_PROMPT.md` P4-상 1단계의 "`mark.sh 주입`" 대신). 리포트·포스트모템도 같은 라벨로 적는다.
+
 ## 단계 체크리스트
 - [x] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — 2026-12-10 14:30 KST 종료, 증거 커밋 41550bf push
 - [x] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) — 2026-12-10 17:05 KST 종료, 커밋 aa6b569 push → ★ 컷 1(항상 정지) 보고·대기
@@ -89,9 +94,21 @@
 - [x] ⑤ AIOps 하네스(결정 7 분담): Gemini 010 초안(`scripts/masked-logs.sh`·`scripts/ai-diagnose.sh`·`mark.sh` 라벨 4개) → Claude 정적 검사·수정 4건 / Claude 작성 `aiops/CLAUDE.md`·`aiops/.claude/settings.json`·`make-ai-reader-config.sh`(NS·클러스터 이름 patchstep, 출력 IP·홈 경로 가림)·`.gitignore` 예외 정리 → Gemini 011 교차 검토 14건(채택 9·부분 3·드라이런 판정 1·보류 1, A-01 go-template-file 로컬 파일 읽기·A-02 `-s` 토큰 유출 실결함) → 사람 diff → 자가 시험 30/30·가드 rc=2 ×2 → 토큰 2h(23:44)·can-i 4종 일치·whoami ai-reader → 실제 로그 마스킹·100줄 상한 → DRY-RUN 1/2 안전 쪽 실패(작업 공간 미신뢰로 allow 무시) → 사용자 신뢰 수락·`--append-system-prompt-file CLAUDE.md`(사람 diff) → DRY-RUN 2/2 기대값 10/10 일치(23:47). `evidence/P4-security-access.txt` 6절. `get secrets`·`list secrets`(ai-reader 토큰)는 사용자 터미널 확인 no·no(23:52) → can-i 5종 전부 일치
 - [x] ⑥ REPORT 4-9(CI)·4-10(Argo CD)·4-11(접근 제어·AIOps)·5-3(관측·SLO·알림): Gemini 012 초안(291초, `--out` 밖 변경 0) → Claude 증거 대조·수정 4건(Argo CD limits 문장, 번레이트 탐지 시간 → 단위 시험 실측값, 한계 목록 분리, 5-1 Docker Hub 계정 자리표시자) + Gemini가 찾은 불일치 3건 원본 정정(PROGRESS `.trivyignore` 범위·UFW 로그 건수, `k8s/argocd/values.yaml` refresh 주석) → CI 7~10차 증거 2-6절 → `masked-logs.sh` 실행 비트 → trivy·gitleaks → [ ] 사람 diff → 커밋·push 승인 → 컷 3(전반) 한 줄 알림
 
+## P4 진행 상세
+- [x] ① Gemini 013 초안 검토(01:49~01:55 KST): `grafana/k6:2.4.0` 태그·인덱스 digest·UID 12345, 오프라인 탐침으로 k6 2.4.0 `handleSummary` 구조·하위 지표·종료 코드 99·경고 형식 확인, `k6 inspect`(총 7분 40초), `k6 run` 시스템 환경변수 기본 true, Calico `natOutgoing: true`, worker-1 메모리 73%·CPU requests 46%. `startRate 0` 유지(10→30→60→120 VU = VU당 초당 4요청 환산 40→120→240→480 RPS, 판정은 피크 3분). Claude 보완: `--no-usage-report`·digest 고정·성공 응답만 피크 p95·경고 요약 함수. 정적 검사: shellcheck 0·`bash -n`·trivy KSV-0125 MEDIUM 1건(Docker Hub, CI 범위 밖 — 기록만)·gitleaks 경로 한정 0·CR 0
+- [x] ② Claude 수정: `cloud-init.tftpl` 워커 분기 80 허용(+주석, user_data base64 약 18.9KB < 32KB) · `values.yaml` `VALKEY_BYPASS: "true"`(렌더링 차이 1줄) → `terraform fmt`·`validate`·`helm lint` 통과
+- [x] ②+ Gemini 교차 검토 014(01:55~02:01 KST, 378.5초, 도구 28회·거부 0·`--out` 밖 변경 0, `docs/reviews/P4-gemini-review.md`): 지적 12건 → 채택 8·부분 4·기각 0. 반영: Job 주석·CPU limit 1000m(H-01), 이중 캐시 히트율 정의 고정(H-03), k6 컨테이너 실제 시작·종료·피크 창 기록(H-04), cloud-init 주석 /32 제거 시점(H-05, **결정 8-① 시점 변경 — 사용자 확인 필요**), `cache_enabled`는 `.tf` default 커밋(H-06), 실행 순서 4항목(H-07), 로그 임시 파일(H-08), 피크 2xx 0건 null·p90·주석(H-10), 경고 일치 조건(H-12) → 정적 검사 재실행 전부 통과
+- [ ] 사람 `git diff` → 커밋·push(승인) → Argo CD 동기화·API 롤링 확인
+- [ ] `terraform plan`(기대: `edge_config_apply` 교체만)·Conftest → apply(승인) → ufw 80 규칙과 워커 IP 대조(IP는 라벨 치환)
+- [ ] `before` 전 `/healthz` `"valkey":"bypass"` 확인 → `bash scripts/s2-run-k6.sh before`(승인) → Prometheus 피크 창 수집
+- [ ] 개선: `variables.tf` `cache_enabled` default true(`.tf` 커밋·plan·apply, `nginx -T`) + `values.yaml` `VALKEY_BYPASS: "false"`·`hpa.enabled: true` 커밋(G-02 replicas ≥ 2) → `after` 전 `X-Cache-Status` MISS → HIT·`kubectl get hpa` TARGETS → `after` 2회(비상 2 미발동 — 1회 추가 안정화) → `evidence/S2-load-cache.txt`
+- [ ] S2 종료 15분 뒤, API 파드 수·Patchstep 알림 0건 확인 → S1 잔여 → 컷 3(후반) 한 줄 알림
+- S2 측정 정의(H-03 고정): 이중 캐시 히트율 = `(k6 피크 X-Cache-Status HIT + 앱 increase(patchstep_cache_requests_total{result="hit"}) 피크 창) / k6 피크 총 요청`. k6 `cache_source`는 L1 HIT에도 원천 값이 남아 계산에서 뺀다. 피크 창 = k6 컨테이너 시작 +240~+420초(근사). 요청 1,000건당 비용은 P6에서 확정(계획 추정 단가 ÷ 실측 지속 처리량), S2 증거에는 달성 RPS·성공 RPS·계산식을 남긴다.
+
 ## 열린 문제
 - ~~`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴~~ → 해결: 사용자 추가 결정 5(이름 `scripts/make-ai-reader-config.sh`). `.gitignore`의 `!scripts/make-kubeconfig.sh` 예외 삭제(새 이름은 패턴 비해당, `git check-ignore` 확인).
-- 엣지 80 허용: k6 Job(클러스터 안)은 워커 노드 IP로 edge에 도착 → P4 전 `http_allowed_cidrs` 또는 워커 IP 80 허용 필요(미반영).
+- 엣지 80 허용: k6 Job(클러스터 안)은 워커 노드 IP로 edge에 도착(Calico `natOutgoing: true` 확인) → 사용자 결정 "절충안"(2026-12-11, P4-상): tfvars 워커 `/32` 추가(사용자 완료) + `cloud-init.tftpl` 워커 80 허용(P5 재생성부터, 작성 완료·미커밋). P5에서 /32 제거 시점은 교차 검토 H-05에 따라 "destroy 뒤·재생성 apply 전"으로 제안(사용자 확인 대기). 리포트 4장에 P5 이후 워커 80이 9100과 같은 동적 /32 규칙(plan JSON 밖)임을 적는다(H-11).
+- [교차 검토 H-06] HPA를 끄는 커밋(`hpa.enabled=false`)을 하게 되면 Argo CD가 `/spec/replicas`를 무시하므로 Deployment가 3~4로 남을 수 있다 → 그때는 replicas를 확인하고 필요하면 사람 승인 뒤 조정한다.
 - ~~P3 CI 게이트: 차트 렌더링 trivy KSV-0125~~ → `.trivyignore.yaml`(KSV-0125 1규칙, paths 3개: `rendered/`의 `patchstep.yaml` + CI 2차 실패 뒤 추가한 `k8s/`의 두 템플릿, 사유 기록)로 CI `rendered/`·`k8s/` 검사에 `--ignorefile` 적용(대조군으로 다른 규칙 미은폐 확인).
 - ~~Grafana OOM 위험~~ → 정정(12:14Z): 494·518Mi는 파드 합계(사이드카 2개 limit 없음), `grafana` 컨테이너는 362Mi·1h 최대 392.6Mi / limit 512Mi(77%), 재시작 0 → 조치 불필요, 추이만 관찰.
 - `PatchstepEgressSpike` 임계 1 MiB/s: S2에서 API·Valkey 파드 오탐 여부 기록(추정 최대 0.53 MB/s), S4 모의 송신은 약 2 MiB/s로 설계(`tests/s4-mock-sender.sh`).
@@ -108,6 +125,29 @@
 ## 미결 선택 (사용자 결정 대기, 급하지 않음)
 - Harness²(harness-kit) 방침 쪽 정렬 옵션 — 현재 구조 유지 중: (a) Gemini에 정적 검사 명령만 fullmatch로 허용(자기 점검 루프), (b) Gemini 지침을 보호 파일 `AGENTS.md`로 이동(agy 네이티브 로드). 설치된 `/harness` 스킬 사본이 키트보다 옛 버전(작업자 기본값 표기 불일치) → 쓸 계획이면 키트 `setup.py` 재실행.
 - `{{STUDENT_ID}}`·`{{NAME}}` 값: P7 zip 이름용, 미수신(P7 전까지).
+
+## 세션 인계 메모 (P3 → P4, 2026-12-11 01:42 KST)
+- 현재: P3 완료·컷 3(전반) 통과 뒤 **P4-상 착수 직후 중단**(사용자: P4는 새 세션에서 진행). HEAD `2322847`(origin/main 동기). 미커밋: Gemini 013 초안 4개(`tests/k6-s2.js`·`tests/k6-job.yaml`·`scripts/s2-run-k6.sh` 신규, `scripts/mark.sh` 라벨 `부하시작|부하종료` 추가)와 이 파일. 클러스터·VM·Terraform 변경 없음. AIOps 카운터 S1-db 0/2·S4-egress 0/2.
+- 엣지 80 결정(사용자 "절충안으로 진행해"):
+  1. **완료(01:47 KST 전달)**: 사용자가 `terraform/terraform.tfvars`의 `http_allowed_cidrs`에 워커 2대 `/32`를 추가했다. Claude는 tfvars를 열지 않으며, 결과는 plan으로만 확인한다.
+  2. Claude는 같은 커밋에서 `terraform/modules/edge-nginx/templates/cloud-init.tftpl` 노드 루프의 `role == worker` 분기에 `ufw allow in proto tcp from "$node_ip" to any port 80`과 주석을 추가한다. 주석 내용: 현재 VM은 `ignore_changes=[user_data]` 때문에 적용되지 않고 P5 재생성부터 동작하며, 그때 tfvars의 수동 /32를 제거한다.
+  3. 기대 plan은 인스턴스 변경 0건에 `terraform_data.edge_config_apply`(ufw-base.rules 트리거) 교체만이다. apply 뒤 edge `ufw status`에서 워커 80 허용을 확인한다.
+  4. 즉시 재생성을 비추천한 사유는 리포트 트레이드오프에 넣는다: 2~3분 중단, DHCP IP 변경, 단일 반영 경로 이탈, P1 SSH 실패 재현 위험, 15~20분 소요, D-11 증거 연속성.
+- Gemini 013 결과: SUCCESS, 380.8초, `--out` 밖 변경 0, 도구 35회·거부 0, CR 0(4개 파일). Claude 1차 읽기 결과(정적 검사는 아직 안 함, `ai-log.md` 기록은 검토 완료 뒤):
+  1. 사양 해석: EXECUTION_PROMPT의 "10→30→60→120 VU, 480 RPS"를 `ramping-arrival-rate`로 구현했다. 0→40→120→240→480 RPS(각 1분), 480 유지 3분(peak 240~420초), 30초 감소, `maxVUs 120`. `startRate 0`(램프 4분)을 유지할지 결정해야 한다.
+  2. 라벨: **결정 8-③으로 `부하시작|부하종료` 유지**(EXECUTION_PROMPT 643행 "`mark.sh 주입`" 대신).
+  3. 로그 크기: **결정 8-②로 반영 완료(01:50 KST, Claude 수정)**. `s2-run-k6.sh`에 `summarize_k6_log`를 추가해 masked-logs 뒤 `Request Failed` 줄을 `request_failed_lines`·`request_failed_by_kind`·앞 10줄 표본으로 줄인다. 합성 로그 시험 결과: 31줄 입력이 18줄로 줄었고, 종류별 timeout 26·reset 1·eof 1, 다른 경고와 `K6_SUMMARY_JSON`은 순서대로 남았으며, 빈 입력도 정상이다. shellcheck 0건.
+  4. 미검증: `grafana/k6:2.4.0` 태그 존재(`docker manifest inspect`), k6 2.x `handleSummary` 데이터 구조(`data.metrics[name].values`, 임계값에 등록한 하위 지표 노출), 이미지 기본 UID 12345.
+  5. 마스킹: 요약 JSON의 키 이름과 숫자는 규칙 6·8·9에 걸리지 않을 것으로 판단했다. 첫 실행 뒤 `-summary.json` 파싱으로 확인한다. 대상 IP는 k6 경고 줄에 나오지만 규칙 8이 가린다.
+  6. 메모리: worker-1 약 71%에 k6 limit 512Mi를 더하면 최대 약 84%로, 가드 85%에 가깝다. 실행 직전 `kubectl top node`로 다시 확인한다.
+  7. 승인: `s2-run-k6.sh`는 안에서 `kubectl apply`(Namespace `loadtest`, ConfigMap `k6-s2-script`, Job)를 하므로 실행 전체가 ask 목록(결정 6)이다. `loadtest`는 Argo CD 관리 밖이고 Job은 `ttlSecondsAfterFinished 3600`이다.
+  8. 정적 검사: `shellcheck scripts/s2-run-k6.sh scripts/mark.sh`는 0건(01:50 KST)이다. 남은 검사는 `MSYS_NO_PATHCONV=1` trivy config `tests/k6-job.yaml`, gitleaks(경로 한정), CR이다.
+- P4-상 실행 순서(새 세션):
+  1. 위 검토·정적 검사를 끝내고 남은 항목(1·4·5·6)을 판단한다. `cloud-init.tftpl`을 고치고, `k8s/patchstep/values.yaml`을 `VALKEY_BYPASS: "true"`(S2 개선 전)로 바꾼다(tfvars는 사용자가 수정 완료). 결정 7에 따라 Claude 단독 변경(템플릿·values)은 Gemini 교차 검토 1회를 받는다(`docs/reviews/P4-gemini-review.md`). 사람 diff → 커밋·push(승인) → Argo CD 동기화·API 파드 롤링을 확인한다.
+  2. `terraform plan`(기대: `edge_config_apply` 교체만)과 Conftest → apply(승인) → ufw를 확인한다.
+  3. `bash scripts/s2-run-k6.sh before`(승인) → p95·RPS·에러율·DB CPU·X-Cache-Status·`/metrics`를 기록한다.
+  4. 개선 후: Terraform `cache_enabled=true`(plan·apply)와 `VALKEY_BYPASS=false`·`hpa.enabled=true` 커밋(G-02 replicas ≥ 2 확인) → `after` 재실행 → `evidence/S2-load-cache.txt`(요청 1,000건당 비용 포함).
+  5. S2 종료 15분 뒤 S1 잔여(파드 페일오버, stale 180초 비교, MariaDB VM 소실과 AIOps S1-db 1회, 백업/복구) → 컷 3(후반) 한 줄 알림.
 
 ## 세션 인계 메모 (P2 → P3, 2026-12-10 20:26 KST)
 - 현재: **P3 착수 전**(컷 2 통과, 전부 유지). HEAD `a484ec5`(origin/main 동기) + 이 파일의 미커밋 변경(컷 2 결정·결정 5·인계 메모) → P3 첫 커밋에 함께 포함.
@@ -129,5 +169,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P3 ⑥ 커밋·push 승인 → P4-상(S2 + S1 잔여·AIOps, D-10·D-07) 착수: `docs/EXECUTION_PROMPT.md` P4-상 절 순서. 착수 전 점검: 엣지 80 허용(k6 Job 출발지, 열린 문제), worker-1 메모리(G-07), `hpa.enabled` 커밋 직후 replicas ≥ 2(G-02), S2 종료 뒤 15분 이상 지나 S1(G-09), AIOps 작업 공간 신뢰 유지·토큰 재발급.
+- P4-상 진행 중(위 "P4 진행 상세"의 미완료 항목 순서). 지금: 사람 `git diff` 확인 → 커밋·push 승인 대기. 착수 전 점검: worker-1 메모리(G-07, 실행 중 `kubectl top`), `hpa.enabled` 커밋 직후 replicas ≥ 2(G-02), S2 종료 뒤 15분 이상 지나 S1(G-09), AIOps 작업 공간 신뢰 유지와 `ai-reader` 토큰 재발급(2시간 만료, 승인 필요).
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).

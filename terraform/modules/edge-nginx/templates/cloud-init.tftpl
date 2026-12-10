@@ -282,6 +282,12 @@ write_files:
             node_ip="$${BASH_REMATCH[2]}"
             if [[ "$role" == "worker" ]]; then
               ufw allow in proto tcp from "$node_ip" to any port 9100
+              # P4-상 S2: 클러스터 안 k6 Job은 Calico natOutgoing으로 워커 노드 IP가 출발지가 되어 엣지 80에 도착한다.
+              # 현재 VM에는 ignore_changes=[user_data] 때문에 적용되지 않고 P5 재생성부터 동작한다(노드 IP는 sync-endpoints가 갱신).
+              # P5에서는 destroy 뒤·재생성 apply 전에 terraform.tfvars http_allowed_cidrs의 수동 워커 /32를 제거한다
+              # (사용자 결정 8-①, 옛 워커 IP가 다른 VM에 재할당될 때의 노출 방지 — 교차 검토 H-05). 재생성 뒤에는
+              # sync-endpoints.sh --mode=workers가 새 워커 IP를 cks-node-ips.list에 넣어 이 규칙으로 80·9100이 열린다.
+              ufw allow in proto tcp from "$node_ip" to any port 80
             fi
             if [[ "$EGRESS_LOCKDOWN" == "true" ]]; then
               ufw allow out proto tcp to "$node_ip" port 30080
