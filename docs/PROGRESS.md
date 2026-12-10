@@ -77,10 +77,10 @@
 ## P3 진행 상세
 - [x] ① 컷 2 결정 확인: 전부 유지(AIOps·CI·Argo CD 수행), 결정 4(diff 위임) 종료
 - [x] ② `k8s/observability/slo-rules.yaml`(Claude, 기록 8·알림 3, 한 그룹 15s)·`grafana-dashboard.json`(Gemini 007, 패널 11)·`kps-values.yaml` group_wait 30s→10s·`tests/slo-rules.test.yaml`+`tests/slo-rules-test.sh`(promtool 단위 시험) → 정적 검사 전부 통과(그룹 분리로 값 흔들림 적발·수정) → 사람 diff → apply·대시보드 ConfigMap·`helm upgrade kps`(REVISION 2, 17초) → rules health=ok·group_wait 10s(37초 뒤 반영)·사이드카 로드 → 엣지 경유 10분 1,150건 전부 200, SLI 1·p95 9.7 ms·Valkey 96.7%, Patchstep 알림 0건 → `evidence/P3-observability-slo.txt` (Grafana 화면 캡처는 사용자 선택, 미첨부 시 미확인)
-- [ ] ③ CI: `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml`(Gemini 008 + Claude 수정 3건: `needs`·trivy 캐시·`.terraform` 제외) → actionlint 0·trivy 렌더링 rc=0 → [x] 사람 diff → [x] P3 1차 커밋 d710706 push(20:59 KST)
-  → CI 1차 run 48540915921 **failure**(`secrets` 통과, `iac` Terraform 단계 실패) → Linux 컨테이너 재현: lock `h1:` Windows만 → `validate` 실패, tflint는 기본 키 경로 `file()` 실패 → lock linux 해시 추가·CI 더미 키 단계 → 사본에서 전 단계 rc=0 → [x] 사람 diff → [x] 2차 커밋 e703ff0 push(21:13 KST) → CI 2차 run 48543408305 **failure**(Terraform·tflint·conftest·Helm 통과, trivy `k8s/`에서 KSV-0125 2건 — values 태그 커밋으로 trivy가 차트를 직접 렌더링) → `.trivyignore.yaml` 경로 2개 추가·`k8s` 검사 `--ignorefile` → 사본 재생 trivy 4단계 rc=0 → [x] 사람 diff → [x] 3차 커밋 c13f7eb push(21:17 KST) → CI 3차 run 48544007638 **failure**(1~12단계 통과, 13단계 promtool: 이미지 USER nobody가 mktemp 0700 폴더 읽기 불가 — 볼륨으로 재현) → 스크립트 `chmod 0755`/`0644` → [ ] 사람 diff → [ ] 4차 커밋·push → [ ] Actions Green
-  · 대시보드 보완(사용자 화면 확인): 5xx 1분 식 `or vector(0)`·임계선 축 범위 → [x] 사람 diff → [ ] ConfigMap 재적용
-- [ ] ③ Argo CD 10.2.2(worker-1 사용률 61%·limits 84% → 일반 모드, dex·notifications·applicationset 끔 검토) → `k8s/argocd/patchstep-app.yaml`(`helm.releaseName: patchstep` 필수 — 차트 셀렉터가 `.Release.Name` 사용, `values.yaml` `image.tag: 4f45b04` 커밋) → 동기화·`git revert` 롤백 → `evidence/P3-cicd-argocd.txt`
+- [x] ③ CI: `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml`(Gemini 008 + Claude 수정 3건: `needs`·trivy 캐시·`.terraform` 제외) → actionlint 0·trivy 렌더링 rc=0 → [x] 사람 diff → [x] P3 1차 커밋 d710706 push(20:59 KST)
+  → CI 1차 run 48540915921 **failure**(`secrets` 통과, `iac` Terraform 단계 실패) → Linux 컨테이너 재현: lock `h1:` Windows만 → `validate` 실패, tflint는 기본 키 경로 `file()` 실패 → lock linux 해시 추가·CI 더미 키 단계 → 사본에서 전 단계 rc=0 → [x] 사람 diff → [x] 2차 커밋 e703ff0 push(21:13 KST) → CI 2차 run 48543408305 **failure**(Terraform·tflint·conftest·Helm 통과, trivy `k8s/`에서 KSV-0125 2건 — values 태그 커밋으로 trivy가 차트를 직접 렌더링) → `.trivyignore.yaml` 경로 2개 추가·`k8s` 검사 `--ignorefile` → 사본 재생 trivy 4단계 rc=0 → [x] 사람 diff → [x] 3차 커밋 c13f7eb push(21:17 KST) → CI 3차 run 48544007638 **failure**(1~12단계 통과, 13단계 promtool: 이미지 USER nobody가 mktemp 0700 폴더 읽기 불가 — 볼륨으로 재현) → 스크립트 `chmod 0755`/`0644` → [x] 사람 diff → [x] 4차 커밋 f116aae push(21:21 KST) → [x] CI 4차 run 48544650856 **success**(3 job 전부, `image` job 첫 통과·아티팩트 `patchstep-api-f116aae-scan` 172 KB·Docker Hub 푸시 단계는 push 이벤트라 skipped, 주석 0) · 5차(9840021)·6차(3c8615d) run도 success
+  · 대시보드 보완(사용자 화면 확인): 5xx 1분 식 `or vector(0)`·임계선 축 범위 → [x] 사람 diff → [x] ConfigMap 재적용(21:13 KST)
+- [x] ③ Argo CD 10.2.2(v3.4.6): 설치 전 worker-1 66% → 85% 미만이라 전체 모드(dex·notifications 끔, applicationset replicas 0), 로컬 렌더링으로 전 워크로드 `role=core-ops` 확인 → [x] 글 승인 → `helm install argocd`(21:25:52~21:26:38 KST, rc=0, 파드 4 Running + 훅 Job Completed, worker-1 71%, Argo CD 합계 약 91Mi) → `argocd-cm` 기본 exclusions에 Endpoints·EndpointSlice 확인 → 사용자: 초기 admin 비밀번호 별도 터미널 처리 → [x] 글 승인 → `kubectl apply -f k8s/argocd/patchstep-app.yaml`(21:54:20) → 9초 뒤 Synced·Healthy(자동, rev f116aae), 7종 추적 주석·`Endpoints/mariadb` 주석 없음, 파드·ReplicaSet rev 그대로(롤아웃 없음) → [x] 시연 커밋 9840021(replicas 2→3, 사람 diff·승인) push 21:56:51 → 32초 뒤 자동 동기화, 42초에 3/3(같은 ReplicaSet scale) → [x] `git revert` 3c8615d(사람 diff·승인) push 21:58:53 → 103초 뒤 자동 동기화, 2/2(새 파드만 종료) · 시연 중 5xx 0·알림 0(사용자 API 트래픽 없음 → SLI NaN) → `evidence/P3-cicd-argocd.txt` §3~§5 (D-09)
 - [ ] ④ 접근 제어·RBAC → `evidence/P4-security-access.txt`
 - [ ] ⑤ AIOps 하네스(`scripts/make-ai-reader-config.sh`는 사용자가 복사해 둠, 미커밋 — NS 기본값 수정 대기)
 - [ ] ⑥ REPORT 4·5장 일부·커밋 → 컷 3(전반) 한 줄 알림
@@ -92,6 +92,10 @@
 - ~~Grafana OOM 위험~~ → 정정(12:14Z): 494·518Mi는 파드 합계(사이드카 2개 limit 없음), `grafana` 컨테이너는 362Mi·1h 최대 392.6Mi / limit 512Mi(77%), 재시작 0 → 조치 불필요, 추이만 관찰.
 - `PatchstepEgressSpike` 임계 1 MiB/s: S2에서 API·Valkey 파드 오탐 여부 기록(추정 최대 0.53 MB/s), S4 모의 송신은 약 2 MiB/s로 설계(`tests/s4-mock-sender.sh`).
 - Argo CD 전환 뒤 기존 Helm 릴리스 기록(`patchstep` REVISION 1~3)은 남는다 → 이후 `patchstep`에 `helm upgrade` 금지, 리포트에 기록.
+- Argo CD `selfHeal: true`: `patchstep` ns 차트 객체를 `kubectl`로 바꾸면 되돌려진다 → S2 설정 변경·S5 이미지 태그는 `k8s/patchstep/values.yaml` 커밋·push로만(사람 diff·승인). 반영은 폴링 120s+지터 60s 안(시연 실측 32·103초).
+- Argo CD는 CI 결과를 기다리지 않는다 → S5에서 새 태그를 `values.yaml`에 커밋하기 전에 그 SHA의 CI `image` job(시크릿 차단·SBOM)이 green인지 확인.
+- S4 1차 차단(`NetworkPolicy/patchstep-egress-allow`, 결정 2 차트 템플릿): `helm template` 렌더 결과를 `kubectl apply`하면 추적 주석이 없어 Argo CD가 prune하지 않는다 → 같은 템플릿을 커밋·push하면 Argo CD가 인수(P4에서 확인).
+- 세션 셸에 `KUBECONFIG`가 비어 있을 수 있음(대화 이어 붙인 뒤 21:22 KST 발견) → 명령마다 `export KUBECONFIG="$HOME/.kube/patchstep.config"`(파일 내용은 열지 않음).
 
 ## 미결 선택 (사용자 결정 대기, 급하지 않음)
 - Harness²(harness-kit) 방침 쪽 정렬 옵션 — 현재 구조 유지 중: (a) Gemini에 정적 검사 명령만 fullmatch로 허용(자기 점검 루프), (b) Gemini 지침을 보호 파일 `AGENTS.md`로 이동(agy 네이티브 로드). 설치된 `/harness` 스킬 사본이 키트보다 옛 버전(작업자 기본값 표기 불일치) → 쓸 계획이면 키트 `setup.py` 재실행.
@@ -117,5 +121,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P3 ③: 대시보드 ConfigMap 재적용·2차 커밋(lock·CI·대시보드·Argo CD 초안·values 태그)·push 승인 대기 → Actions Green → `helm install argocd` → 사용자 admin 비밀번호 변경 → Application 적용 → 동기화·revert 시연.
-- P3 사용자 작업: `scripts/make-ai-reader-config.sh` 복사(`cp`), GitHub Actions Secrets(Docker Hub 토큰) 등록, Argo CD 초기 admin 비밀번호 확인·변경(별도 터미널), 각 초안 `git diff` 확인, 커밋·push 승인.
+- P3 ③ 기록 커밋(증거 §2-4·§2-5·§3~§5, PROGRESS, ai-log) 승인 → ④ 접근 제어·RBAC(`sshd -T`·`sudo -l`·`ufw`·`nc -vz`, `k8s/rbac/rbac-readonly.yaml`·`rbac-remediate.yaml`, `can-i`) → ⑤ AIOps → ⑥ REPORT·커밋·컷 3(전반) 한 줄 알림.
+- P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), Argo CD 초기 admin 비밀번호 변경·초기 Secret 삭제 완료 여부 알려 주기, 각 초안 `git diff` 확인, 커밋·push 승인.

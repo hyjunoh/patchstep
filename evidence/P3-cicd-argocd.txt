@@ -57,4 +57,122 @@ $ promtool test rules slo-rules.test.yaml     (0755)  → SUCCESS   rc=0
 # 원인: Windows Docker Desktop 바인드 마운트는 권한을 적용하지 않아 로컬에서는 통과
 # 수정: tests/slo-rules-test.sh — 작업 폴더 chmod 0755, 두 파일 chmod 0644 → shellcheck 0, 로컬 rc=0
 
-### 2-4. 4차 run — 다음 커밋
+### 2-4. 4차 run 48544650856 — 커밋 f116aae (2026-12-10T12:21:03Z, 21:21 KST) → success (12:22:27Z 종료, 약 1분 24초)
+# https://github.com/hyjunoh/patchstep/actions/runs/48544650856 (event push, branch main, run_number 4, attempt 1)
+JOB 시크릿 전체 이력 검사       success  12:21:06Z~12:21:15Z   gitleaks 설치·해시 검증 → 전체 이력 검사
+JOB IaC·차트·SLO 정적 검사      success  12:21:06Z~12:21:37Z   단계 1~13 전부 success
+    3 Terraform 설치 · 4 Terraform 형식·초기화·구문 검사 · 5 TFLint 설치 · 6 tflint용 일회용 더미 SSH 키 생성 · 7 TFLint 초기화 및 검사
+    8 conftest 설치 및 해시 검증 · 9 Conftest 정책 단위·fixture 검사 · 10 Helm 설치 · 11 Helm 차트 린트 및 렌더링
+    12 Trivy IaC·매니페스트 설정 검사 · 13 SLO 규칙 정적·단위 시험
+JOB 이미지 빌드·스캔·SBOM       success  12:21:40Z~12:22:27Z   (첫 실행 — needs 두 job 통과 뒤 시작)
+    4 이미지 빌드 및 tar 저장 · 5 Trivy 이미지 취약점 스캔(보고) · 6 Trivy 이미지 시크릿 스캔(차단)
+    7 CycloneDX SBOM 생성 및 역추적 확인 · 8 스캔 보고서·SBOM 아티팩트 업로드
+    9 Docker Hub 로그인(수동 푸시 시) skipped · 10 Docker Hub 이미지 푸시(수동 푸시 시) skipped   # push 이벤트 → 푸시 안 함(설계대로)
+ARTIFACT patchstep-api-f116aae-scan  171,951 bytes  (취약점 보고·시크릿 보고·CycloneDX SBOM — 내려받기는 인증 필요)
+# check-run annotations: 세 job 모두 0건(경고·오류 없음)
+# 정리: 1~3차 실패는 모두 Windows 로컬과 Linux 러너의 차이(provider 플랫폼 해시, ~/.ssh 파일 유무, 바인드 마운트 권한)에서 나왔다.
+#       매번 Linux 컨테이너로 재현해 원인을 확정한 뒤 고쳤고, 4차에서 세 job이 모두 통과했다.
+
+### 2-5. 5차·6차 run (시연 커밋이 함께 트리거)
+5차 run 48550919162 — 커밋 9840021 (12:56:56Z) → success   secrets 12:56:59~12:57:10 · iac 12:56:59~12:57:24 · image 12:57:27~12:58:10   ARTIFACT patchstep-api-9840021-scan 171,904 bytes
+6차 run 48551268075 — 커밋 3c8615d (12:58:56Z) → success   iac 12:58:59~12:59:24 · secrets 12:58:59~12:59:06 · image 12:59:26~12:59:56   ARTIFACT patchstep-api-3c8615d-scan 171,911 bytes
+# CI(GitHub 러너)와 CD(클러스터 안 Argo CD 폴링)는 서로 독립이다. 현재 Argo CD는 CI 결과를 기다리지 않는다 — 이미지 태그는 values.yaml 커밋으로만 바뀌므로,
+#   새 태그 커밋 전에 해당 SHA의 CI image job(시크릿 차단·SBOM)이 green인지 사람이 확인한다(S5 패치 절차에 반영).
+
+## 3. Argo CD 설치 (chart argo/argo-cd 10.2.2 = v3.4.6, k8s/argocd/values.yaml)
+# 설치 전 노드 메모리(2026-12-10 21:23 KST): worker-1(core-ops) 66% · worker-2(workload) 24% · control 54% → 85% 미만이라 core 모드가 아닌 전체 모드
+# 설치 전 로컬 렌더링 확인(helm template): Deployment 4(applicationset replicas 0)·StatefulSet 1·사전 훅 Job(redis 비밀번호 생성) 모두 nodeSelector role=core-ops
+#   차트 NetworkPolicy 4종은 Ingress만 제한(Egress 미제한 → GitHub 폴링 영향 없음)
+$ helm install argocd argo/argo-cd --version 10.2.2 -n argocd --create-namespace -f k8s/argocd/values.yaml --wait --timeout 10m
+NAME: argocd   NAMESPACE: argocd   STATUS: deployed   REVISION: 1   (21:25:52 시작 → 21:26:38 KST 완료, rc=0)
+
+$ kubectl -n argocd get pods -o wide        (21:26:47 KST, 노드 이름 → 역할 표기)
+argocd-application-controller-0      1/1  Running    0  worker-1(core-ops)
+argocd-redis-5b795db8c7-d22c8        1/1  Running    0  worker-1(core-ops)
+argocd-redis-secret-init-hdn5r       0/1  Completed  0  worker-1(core-ops)
+argocd-repo-server-74d557957c-tb7q4  1/1  Running    0  worker-1(core-ops)
+argocd-server-6ff84cdf7-t48df        1/1  Running    0  worker-1(core-ops)
+deployment.apps/argocd-applicationset-controller 0/0 · argocd-redis 1/1 · argocd-repo-server 1/1 · argocd-server 1/1 · statefulset argocd-application-controller 1/1
+service/argocd-server ClusterIP 80/TCP,443/TCP   # 외부 노출 없음 — 사용자 별도 터미널 port-forward로만 접속
+
+$ kubectl top nodes  (설치 직후)   worker-1 2724Mi 71% · worker-2 920Mi 24% · control 2564Mi 67%
+$ kubectl -n argocd top pods       controller 24Mi · redis 4Mi · repo-server 20Mi · server 43Mi (합계 약 91Mi)
+
+$ kubectl -n argocd get cm argocd-cm   (Secret 아님)
+timeout.reconciliation=120s  jitter=60s  admin.enabled=true  exec.enabled=false
+resource.exclusions(기본값): - apiGroups ['', discovery.k8s.io]  kinds [Endpoints, EndpointSlice]  … (Lease·*Review·CSR·Cilium·Kyverno 내부 객체)
+# 초기 admin 비밀번호: 사용자가 별도 터미널에서 조회·변경·초기 Secret 삭제(세션은 Secret 조회·생성 금지, 값 미기록)
+
+## 4. patchstep-app 적용 (AppProject patchstep + Application patchstep-app, 기존 helm 릴리스 patchstep 인수)
+# 적용 전(21:54 KST)
+patchstep-api-7b5f9dc59-g6tb2   restarts 1   start 2026-12-10T09:35:37Z
+patchstep-api-7b5f9dc59-s58wh   restarts 0   start 2026-12-10T09:35:28Z
+valkey-577989fc7c-clk9x         restarts 1   start 2026-12-10T09:13:21Z
+deploy generation: patchstep-api 3 · valkey 1
+$ kubectl apply -f k8s/argocd/patchstep-app.yaml     (21:54:20 KST)
+appproject.argoproj.io/patchstep created
+application.argoproj.io/patchstep-app created
+# 자동 동기화
+21:54:29 Synced Healthy Succeeded
+sync=Synced rev=f116aae88d98788e9e72b814ba2b6a1a91a29bb3 health=Healthy
+op=Succeeded started=2026-12-10T12:54:27Z finished=2026-12-10T12:54:28Z initiatedBy.automated=true  msg="successfully synced (all tasks run)"
+resources: Service/mariadb · Service/patchstep-api · Service/valkey · Deployment/patchstep-api · Deployment/valkey · ServiceMonitor/patchstep-api · PodDisruptionBudget/patchstep-api-pdb  — 모두 Synced
+# syncResult 메시지: 7종 모두 "configured" + "missing the kubectl.kubernetes.io/last-applied-configuration annotation … will be patched automatically"
+#   (helm으로 만든 객체를 처음 client-side apply할 때 나오는 경고 — 기능 영향 없음)
+# 적용 후(21:54:40 KST)
+patchstep-api-7b5f9dc59-g6tb2   restarts 1   start 2026-12-10T09:35:37Z   ← 같은 파드(이름·시작 시각·재시작 수 동일)
+patchstep-api-7b5f9dc59-s58wh   restarts 0   start 2026-12-10T09:35:28Z
+valkey-577989fc7c-clk9x         restarts 1   start 2026-12-10T09:13:21Z
+deploy generation: patchstep-api 4 · valkey 2   (주석 추가로 증가 — Deployment는 annotations 변경도 generation을 올림)
+replicaset revision: patchstep-api-7b5f9dc59 rev 3(그대로) · valkey-577989fc7c rev 1(그대로) → 롤아웃 없음
+# 추적 주석(argocd.argoproj.io/tracking-id)
+deploy/patchstep-api          patchstep-app:apps/Deployment:patchstep/patchstep-api
+deploy/valkey                 patchstep-app:apps/Deployment:patchstep/valkey
+svc/mariadb                   patchstep-app:/Service:patchstep/mariadb
+pdb/patchstep-api-pdb         patchstep-app:policy/PodDisruptionBudget:patchstep/patchstep-api-pdb
+servicemonitor/patchstep-api  patchstep-app:monitoring.coreos.com/ServiceMonitor:patchstep/patchstep-api
+endpoints/mariadb             (없음)   ← 기본 resource.exclusions로 감시 제외, sync-endpoints.sh 소유 유지
+# NetworkPolicy/patchstep-egress-db: 아직 없음(S4에서 sync-endpoints.sh --with-db-egress가 생성). 차트 밖 객체라 추적 주석이 붙지 않아 prune 대상이 아니다.
+
+## 5. GitOps 시연 — 커밋 → Argo CD 자동 동기화 → git revert 롤백
+### 5-1. 변경 커밋 9840021 "P3: Argo CD GitOps 시연 — patchstep-api replicas 2→3(다음 커밋에서 git revert)"
+$ git diff  (사람 확인 후 커밋)        k8s/patchstep/values.yaml   -replicas: 2   +replicas: 3     (helm lint 0 failed, 렌더링 api replicas 3)
+$ git push origin main                21:56:51 KST   f116aae..9840021  main -> main
+# Argo CD 상태(5초 간격, 수동 sync·refresh 없음 — 클러스터 안 컨트롤러가 GitHub를 폴링)
+21:57:01 f116aae Synced Healthy Succeeded api=2/2
+21:57:22 f116aae Synced Healthy Succeeded api=2/2
+21:57:27 9840021 Synced Progressing Succeeded api=3/2
+21:57:33 9840021 Synced Healthy Succeeded api=3/3
+op started=2026-12-10T12:57:23Z finished=2026-12-10T12:57:24Z automated=true rev=9840021ef6a5ef3a59ce90a9e605216449e45795
+# push → 동기화 시작 32초(폴링 주기 120s+지터 60s 안), → 3/3 Ready 42초
+syncResult: Deployment/patchstep-api configured · PodDisruptionBudget/patchstep-api-pdb configured(spec 변경 없음, generation 1 유지)
+            Service 3종·Deployment/valkey·ServiceMonitor unchanged
+patchstep-api-7b5f9dc59-2pxcf   ready  restarts 0  start 2026-12-10T12:57:24Z  worker-2(workload)   ← 새 파드
+patchstep-api-7b5f9dc59-g6tb2   ready  restarts 1  start 2026-12-10T09:35:37Z  worker-2(workload)   ← 기존 유지
+patchstep-api-7b5f9dc59-s58wh   ready  restarts 0  start 2026-12-10T09:35:28Z  worker-1(core-ops)   ← 기존 유지
+replicaset patchstep-api-7b5f9dc59 desired 3 ready 3 rev 3   # 같은 ReplicaSet scale만 — 새 롤아웃 없음
+pdb patchstep-api-pdb minAvailable 1  currentHealthy/desired 3/1  disruptionsAllowed 2
+
+### 5-2. 롤백 커밋 3c8615d — git revert 9840021
+$ git revert --no-commit 9840021 → git diff --cached (사람 확인)   k8s/patchstep/values.yaml   -replicas: 3   +replicas: 2
+$ git commit --no-edit   Revert "P3: Argo CD GitOps 시연 — patchstep-api replicas 2→3(다음 커밋에서 git revert)"  /  This reverts commit 9840021ef6a5ef3a59ce90a9e605216449e45795.
+$ git push origin main                21:58:53 KST   9840021..3c8615d  main -> main
+21:59:02 9840021 Synced Healthy Succeeded api=3/3 pods=3
+22:00:38 3c8615d Synced Healthy Succeeded api=2/2 pods=3
+22:00:43 3c8615d Synced Healthy Succeeded api=2/2 pods=2
+op started=2026-12-10T13:00:36Z finished=2026-12-10T13:00:37Z automated=true rev=3c8615db83cfc29e51c305aedccb8ad55a8a10b5
+# push → 동기화 시작 103초(폴링 주기 120s+지터 60s 안), → 파드 2개 50초 이내
+patchstep-api-7b5f9dc59-g6tb2   ready  restarts 1  start 2026-12-10T09:35:37Z  worker-2(workload)
+patchstep-api-7b5f9dc59-s58wh   ready  restarts 0  start 2026-12-10T09:35:28Z  worker-1(core-ops)
+# 시연 때 생긴 2pxcf만 종료(ReplicaSet은 가장 최근 파드부터 줄인다). replicaset 7b5f9dc59 desired 2 ready 2 rev 3 — 원래 상태 그대로
+# Argo CD 배포 이력(status.history) — 세 번 모두 자동 동기화
+0 f116aae88d98788e9e72b814ba2b6a1a91a29bb3 deployedAt=2026-12-10T12:54:28Z initiatedBy.automated=true   (인수)
+1 9840021ef6a5ef3a59ce90a9e605216449e45795 deployedAt=2026-12-10T12:57:24Z initiatedBy.automated=true   (replicas 3)
+2 3c8615db83cfc29e51c305aedccb8ad55a8a10b5 deployedAt=2026-12-10T13:00:37Z initiatedBy.automated=true   (revert → replicas 2)
+
+### 5-3. 시연 중 서비스 영향 (Prometheus, 22:01 KST, 최근 15분)
+sum by (route, status) (increase(patchstep_http_requests_total{namespace="patchstep",job="patchstep-api"}[15m]))
+  /healthz 200 → 396 · /metrics 200 → 131 · /api/v1/manifest 200 → 0 · /api/v1/worlds 200 → 0     # 5xx 시계열 없음
+ALERTS{alertstate="firing",alertname!="Watchdog"} → 없음 · up{job="patchstep-api"}==1 → 2
+# 시연 중 사용자 API(/api/v1/*) 트래픽은 없었다 → SLI 기록 규칙은 0/0 = NaN. 무중단 여부는 probe·scrape 기준(5xx 0건)으로만 확인했고,
+#   부하 중 무중단은 P4 S1·S2에서 k6로 확인한다.
