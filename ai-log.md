@@ -23,5 +23,13 @@
 - 사용 모델: Gemini (`scripts/agy-draft.py`, 호출만 자동, `gemini-4-neon-high`)
 - 맡긴 일: `README.md` 초기 골격(소개·상태·구조·자리표시자·보안 안내)
 - AI 결과 요약: 30줄 README 생성, 실측 수치 없이 목표치를 '목표(미측정)'로 표기
-- 확인 방법: `--out README.md` 1개 → 훅 Pre 9건 전부 판정(unguarded 0, `--out` 밖 변경 0) → 마스킹 스캔 clean → 사람 `git diff` 확인 대기
-- 판정: (사람 확인 대기)
+- 확인 방법: `--out README.md` 1개 → 훅 Pre 9건 전부 판정(unguarded 0, `--out` 밖 변경 0) → 마스킹 스캔 clean → Claude가 저장소 URL·이미지 이름 2줄 추가 → 사람이 첫 커밋(9f64171) 파일 목록·diff 요약 확인 후 승인
+- 판정: 맞음 (지어낸 수치·실제 값 없음)
+
+### [P0] 실행 계획 산출물 검토 — `trivy sbom` 명령 용법 오류 (2026-12-10 14:25)
+- 사용 모델: 플래너가 만든 계획(`docs/EXECUTION_PROMPT.md` P0 7단계·S5) / 적발: Claude
+- 맡긴 일: (계획 단계) S5 SBOM 생성·역추적 절차 설계
+- AI 결과 요약: "`trivy sbom --format cyclonedx`로 … SBOM 생성"이라고 적었다.
+- 확인 방법: `docker run --rm aquasec/trivy:0.76.1 sbom --help` → "Scan SBOM for vulnerabilities and licenses / Usage: trivy sbom [flags] SBOM_PATH"
+- 판정: **틀림** (실행 전 도구 도움말로 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 생성은 `trivy image --input base.tar --format cyclonedx --output …`, 역추적·재스캔은 `trivy sbom <SBOM>`으로 나눠 실행해 CRITICAL 13건 일치를 확인했다(`evidence/P0-preflight.txt` 11절). S5·CI(`iac-sec-ci.yml`) 작성 때 같은 구분을 적용한다. 재발 방지: 계획의 CLI 문법은 고정 버전 도구의 `--help`로 먼저 확인한다.

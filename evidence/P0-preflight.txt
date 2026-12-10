@@ -43,7 +43,10 @@ $ git --version
     helm-v3.22.0-windows-amd64.zip  899615865726d39f9b245e71e848c5bf4adc7ed33a8c43ede660facb48151b43 (expected = actual)
     conftest_0.71.1_Windows_x86_64.zip 34d623334b5e7ed4465bf62a4cb3b092684859cd3d224bbd390925a0852b922a (expected = actual)
   pre-commit 4.7.0 = uv tool(Python이 uv 관리 환경이라 pip --user는 PEP 668로 거부 → --break-system-packages 우회 없이 격리 설치)
-- 미설치: docker → aquasec/trivy:0.76.1 (사용자가 Docker Desktop 설치 중)
+- Docker: Docker Desktop 4.102.0 (247973), client/server 29.10.1, linux/amd64, WSL2 커널 6.18.58.1
+  (설치 중 'Virtual Machine Platform is not enabled' → 사용자가 기능 활성화 + Windows 재시작으로 해결: Setup 이벤트 13 'reboot is necessary', CBS RebootPending=True 확인 후 재부팅)
+- $ docker run --rm aquasec/trivy:0.76.1 --version → Version: 0.76.1
+  이미지 다이제스트 aquasec/trivy@sha256:790fd66d1697395d8693d1acaa1ea702406a20f109b6fc7bac8db623eca6c06c (latest·docker.sock 미사용)
 
 ## 3. gitleaks pre-commit 커밋 차단 시험 (P0 2단계)
 - pre-commit install → .git/hooks/pre-commit sha256 = 56f77e1632581cc3ed6f47bf4f121049fbae6693306f83f4cfe0b38403f39199
@@ -194,7 +197,7 @@ $ python scripts/agy-draft.py --out README.md --timeout 10 --prompt "README.md �
   · argo-cd.readthedocs.io installation 'Tested versions': 3.4 = v1.35, v1.34, v1.33, v1.32
   · github.com/kubernetes-sigs/metrics-server Compatibility Matrix: 0.9.x = 1.34+, 0.8.x = 1.31+ → 0.9.x 비호환
 - 확정: Envoy Gateway v1.8.6 (EOL 경과 잔존 위험 — 리포트 기재) / Argo CD 차트 10.2.2 (v3.4.6) / kube-prometheus-stack 94.6.0 / metrics-server 차트 3.13.1 (0.8.1)
-- Solid Cloud S3 유무: 미확인(사용자 콘솔 확인 대기)
+- Solid Cloud S3 유무: 12절 참조
 
 ## 8. 공개 GitHub 저장소·첫 push 준비
 - https://github.com/hyjunoh/patchstep : 인증 없는 git ls-remote 성공 → 공개 확인
@@ -208,6 +211,55 @@ $ python scripts/agy-draft.py --out README.md --timeout 10 --prompt "README.md �
     1:52PM INF no leaks found
 
 ## 9. 미완료
-- [ ] Solid Cloud 콘솔 0 Used·한도(8 vCPU/16 GiB/인스턴스 8)·S3 유무 마스킹 캡처 → evidence/P0-console-quota-masked.png
-- [ ] S5 취약 베이스 이미지 aquasec/trivy:0.76.1 image/sbom Critical ≥ 1 (Docker 설치 후)
-- [ ] 첫 커밋·공개 push (사람 승인)
+- [x] Solid Cloud 콘솔 0 Used·한도 캡처 — 아래 12절 (S3: Buckets 메뉴 있으나 Object Storage 풀 없음 → 미제공, PC ~/dr-backup 유지)
+- [x] S5 취약 베이스 이미지 aquasec/trivy:0.76.1 image/sbom Critical ≥ 1 — 아래 11절
+- [x] 첫 커밋·공개 push (사람 승인) — 아래 10절
+
+## 10. 첫 커밋·공개 GitHub 첫 push (P0 8단계)
+- 커밋 전: 스테이징 16파일 중 제외 대상 0건, gitleaks detect --no-git 0건, pre-commit run(gitleaks) Passed
+- git commit → 9f64171 'P0: 저장소 가드레일·Gemini 위임 하네스·사전 점검 증거' (pre-commit gitleaks Passed, 작성자 hyjunoh noreply)
+- git push -u origin main → 9f12ed4..9f64171 main -> main
+- 인증 없는 git ls-remote refs/heads/main → 9f64171… (공개 반영 확인)
+- gitleaks detect --log-opts="--all" → 2 commits scanned, no leaks found
+- 이후 커밋 작성자 이메일: GitHub ID 기반 noreply(초기 커밋과 동일 형식). 커밋 메시지에 Co-Authored-By 등 attribution 미기재(사용자 규칙)
+
+## 11. S5용 구버전 공개 베이스 이미지 확보 (P0 7단계)
+- 이미지: python:3.11.4-slim-bullseye (Created 2023-07-22, Debian 11.7)
+  digest python@sha256:40319d0a897896e746edf877783ef39685d44e90e1e6de8d964d0382df0d4952
+- 방법: docker save -o tmp-scan/base.tar → docker run --rm -v trivy-cache -v tmp-scan:/scan:ro aquasec/trivy:0.76.1 image --input /scan/base.tar --severity CRITICAL,HIGH (docker.sock 미마운트)
+- 결과: CRITICAL=13 HIGH=206 (rc=0, DB 다운로드 포함 24s)
+- CRITICAL 목록 (pkg | CVE | installed -> fixed):
+    libdb5.3 | CVE-2019-8457 | 5.3.28+dfsg1-0.8 -> no fix
+    libexpat1 | CVE-2024-45491 | 2.2.10-2+deb11u5 -> 2.2.10-2+deb11u6
+    libexpat1 | CVE-2024-45492 | 2.2.10-2+deb11u5 -> 2.2.10-2+deb11u6
+    libgnutls30 | CVE-2026-33845 | 3.7.1-5+deb11u3 -> 3.7.1-5+deb11u10
+    libgnutls30 | CVE-2026-42010 | 3.7.1-5+deb11u3 -> 3.7.1-5+deb11u10
+    libgssapi-krb5-2 | CVE-2024-37371 | 1.18.3-6+deb11u3 -> 1.18.3-6+deb11u5
+    libk5crypto3 | CVE-2024-37371 | 1.18.3-6+deb11u3 -> 1.18.3-6+deb11u5
+    libkrb5-3 | CVE-2024-37371 | 1.18.3-6+deb11u3 -> 1.18.3-6+deb11u5
+    libkrb5support0 | CVE-2024-37371 | 1.18.3-6+deb11u3 -> 1.18.3-6+deb11u5
+    perl-base | CVE-2026-13221 | 5.32.1-4+deb11u2 -> no fix
+    perl-base | CVE-2026-42496 | 5.32.1-4+deb11u2 -> no fix
+    perl-base | CVE-2026-8376 | 5.32.1-4+deb11u2 -> no fix
+    zlib1g | CVE-2023-45853 | 1:1.2.11.dfsg-2+deb11u2 -> no fix
+- SBOM: trivy image --input base.tar --format cyclonedx → CycloneDX specVersion 1.7, components 109
+  trivy sbom --severity CRITICAL sbom-base.cdx.json → CRITICAL 13 (이미지 스캔과 일치), 소요 551ms(예행, S5 본 측정 아님)
+  역추적 예: CVE-2023-45853 → zlib1g 1:1.2.11.dfsg-2+deb11u2 (pkg:deb/debian/zlib1g@…?distro=debian-11.7)
+- 주의: 계획의 'trivy sbom --format cyclonedx로 SBOM 생성'은 문법 오류 — trivy sbom은 SBOM을 입력으로 스캔. 생성은 trivy image --format cyclonedx (ai-log 기록)
+- 'no fix' CRITICAL(zlib1g, perl-base, libdb5.3)은 Debian 11 EOL로 수정판 없음 → S5 패치 베이스는 신규 배포판 이미지로 선정해야 Critical 0 달성 가능(P2/S5 확정)
+- 임시 tar 삭제 확인(tmp-scan/는 .gitignore), SBOM·JSON은 tmp-scan/out/(미커밋)
+- gitleaks 후속 확인: 스캔 직후 gitleaks detect --no-git이 2건 보고 → 둘 다 tmp-scan/out/scan-base.json(gitignore)의 rule=generic-api-key,
+  원인 = 공식 python 이미지 ENV GPG_KEY(Python 릴리스 서명 공개 키 지문)와 그 이미지 이력 created_by 줄 → 오탐(비밀 아님).
+  커밋 대상 파일만 모은 트리 스캔 0건, gitleaks --log-opts=--all 0건. tmp-scan/ 삭제 후 gitleaks detect --no-git → no leaks found
+
+## 12. Solid Cloud 콘솔 자원·VPN·스토리지 (P0 7단계, [미확인] 1·7)
+- 캡처: evidence/P0-console-quota-masked.png (531x425 PNG, sha256 e346d4556e7c098aadf57e872d852e1257a803ce413c95db01af034603ff663b; 계정명·IP 미포함)
+- Compute: Running Instances 0 / Stopped Instances 0
+  Instances 0 Used (8 Available | 8 Limit), CPU cores 0 Used (8 | 8), Memory 0.00 GiB Used (16.00 GiB | 16.00 GiB), Projects 0 Used (4 | 4)
+  → [미확인] 1 해소: 기존 실습 인스턴스 0, 한도 인스턴스 8·8 vCPU·16 GiB 일치 (초기 6/12 → S1 후 8/16 계획 가능)
+- VPN: 사용자 연결 확인 + Get-NetIPAddress → 'OpenVPN Connect DCO Adapter | Preferred | 10.8.0.****/24' (VPN 대역 10.8.0.0/24 일치)
+- S3 호환 오브젝트 스토리지([미확인] 7): 사용자 콘솔 확인
+  · Storage 메뉴에 Volumes / Volume Snapshots / Buckets 존재 → CloudStack 오브젝트 스토리지 기능 자체는 있음
+    캡처 evidence/P0-storage-menu.png (239x165 PNG, sha256 1932db5fd4774f951b1f38b93a55d16a3a28698064e9e5ea01f3fee24c9bec46)
+  · Buckets > Add Bucket 생성 창의 Object Storage 드롭다운: 비어 있음(사용자 확인, 생성하지 않고 Cancel) → 연결된 오브젝트 스토리지 풀 없음
+  · 판정: S3 미제공(사용 불가) → [미확인] 7 대안대로 본인 PC ~/dr-backup 오프사이트 사본 유지(결정 ⑤와 동일, 설계 영향 없음)

@@ -7,7 +7,9 @@
 | Terraform CLI | v1.17.1 (실측) | BUSL-1.1 (v1.6+) | https://github.com/hashicorp/terraform | 오픈소스 아님(소스 공개). 과제 내부 사용, 재배포·경쟁 제품 아님 — P6 조건 확인 |
 | CloudStack Terraform Provider | `~> 0.5.0` (고정 예정) | Apache-2.0 | https://github.com/cloudstack/terraform-provider-cloudstack | 미확인(P1 `init` 후 lock 버전 기록) |
 | kubectl | v1.32.5 (실측) | Apache-2.0 | https://github.com/kubernetes/kubectl | CKS 1.32.5와 일치 |
-| Trivy | 0.76.1 (고정, `aquasec/trivy:0.76.1`) | Apache-2.0 | https://github.com/aquasecurity/trivy | CVE-2026-33634 대응 고정 |
+| Trivy | 0.76.1 (고정, `aquasec/trivy:0.76.1@sha256:790fd66d…6c06c`) | Apache-2.0 | https://github.com/aquasecurity/trivy | CVE-2026-33634 대응 고정 |
+| Docker Desktop | 4.102.0 (Engine 29.10.1, 실측) | 상용(Docker Subscription Service Agreement; 개인·교육 무료) | https://www.docker.com/products/docker-desktop/ | 로컬 빌드·Trivy 컨테이너 실행. Docker Engine(Moby)은 Apache-2.0 |
+| python:3.11.4-slim-bullseye (S5 취약 기준 이미지) | `sha256:40319d0a…0d4952` (2023-07-22) | PSF-2.0 + Debian 패키지 각 라이선스(GPL/LGPL 포함) | https://hub.docker.com/_/python | S5 '전' 상태 재현용. 배포는 미수정 공개 이미지 그대로 |
 | Helm | v3.22.0 (고정, 공식 zip SHA-256 대조) | Apache-2.0 | https://github.com/helm/helm | v3.22.2 존재하나 계획 고정값 유지 |
 | gitleaks | 8.30.1 (실측, pre-commit rev v8.30.1) | MIT | https://github.com/gitleaks/gitleaks | |
 | pre-commit | 4.7.0 (실측, `uv tool`) | MIT | https://github.com/pre-commit/pre-commit | |

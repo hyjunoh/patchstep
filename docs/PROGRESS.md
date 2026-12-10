@@ -14,7 +14,7 @@
 3. **Gemini `--out` 보호 목록**: `docs/EXECUTION_PROMPT.md`를 추가한다(보호 파일 12종 → **13종**, `agy-draft.py`·`agy-secret-guard.py` 이중 강제 및 P0 거부 시험 대상).
 
 ## 단계 체크리스트
-- [ ] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — **진행 중**
+- [x] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — 2026-12-10 14:25 KST 종료 조건 충족 (증거 커밋 승인 대기)
 - [ ] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) → ★ 컷 1(항상 정지)
 - [ ] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) → ★ 컷 2(항상 정지)
 - [ ] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) → ★ 컷 3 전반(조건부)
@@ -32,17 +32,19 @@
 - [x] 도구 설치: tflint 0.66.0, gitleaks 8.30.1, jq 1.8.2, shellcheck 0.12.0, k6 v1.2.3(winget) / helm v3.22.0, conftest 0.71.1(공식 zip SHA-256 대조, `~/bin`) / pre-commit 4.7.0(`uv tool`) — Docker Desktop은 사용자 설치 중
 - [x] 차트 확정: Envoy Gateway v1.8.6(EOL 2026-11-08 경과 잔존 위험), Argo CD 차트 10.2.2(v3.4.6), kube-prometheus-stack 94.6.0, metrics-server 차트 3.13.1(0.8.1; 0.9.x는 K8s 1.34+)
 - [x] 사용자 값: GitHub `https://github.com/hyjunoh/patchstep`(공개 확인), Docker Hub `hyjunoh`, 커밋 신원 `hyjunoh <hyjunoh@users.noreply.github.com>`(저장소 로컬)
-- [ ] 원격 저장소 SHA-1 재생성(사용자 진행 중 — 1차 원격은 SHA-256이라 로컬 SHA-1과 비호환) → 확인 후 첫 커밋·push
+- [x] 원격 저장소 SHA-1 재생성 확인(초기 커밋 9f12ed4 위에 기반)
+- [x] 첫 커밋 9f64171 + 공개 push, 전체 이력 gitleaks 0건 (커밋 메시지 attribution 미기재 — 사용자 규칙)
 - [x] `CLAUDE.md`·`.claude/settings.json`·`docs/PROGRESS.md`·`ai-log.md`·`THIRD_PARTY.md`(초안)
 - [x] `.claude/settings.json` 세션 적용 확인 + 미끼 경로 `deny` 시험 (7/7 deny, 대조군 2건 not-found → 통과, `settings.local.json` 불필요)
 - [x] `scripts/agy-draft.py`·`scripts/agy-secret-guard.py`·`.agents/hooks.json` + 거부 시험 (`tests/agy-harness-test.py` 91/91 PASS — pre-commit 설치 후 해시 불변 재시험 필요)
 - [x] `agy` 소규모 초안 1회 (`README.md`, 훅 9건 판정·unguarded 0) — [ ] 사람 `git diff` 확인
-- [ ] 콘솔 `0 Used`·한도·S3 유무 (사용자 확인)
-- [ ] S5 취약 베이스 이미지 Critical ≥ 1 (Docker 설치 후)
-- [ ] 첫 커밋·공개 push (사람 승인)
+- [x] 콘솔 `0 Used`·한도(인스턴스 8·8 vCPU·16 GiB) 캡처, VPN 10.8.0.0/24 연결 확인, S3 미제공(Buckets 메뉴는 있으나 Object Storage 풀 없음) → PC `~/dr-backup` 유지
+- [x] Docker Desktop 4.102.0(Engine 29.10.1, WSL2) 동작 + `aquasec/trivy:0.76.1` 확인
+- [x] S5 취약 베이스 `python:3.11.4-slim-bullseye`: CRITICAL 13·HIGH 206, CycloneDX SBOM 생성·`trivy sbom` 재스캔 일치(13). 'no fix' CRITICAL 있어 S5 패치 베이스는 신규 배포판으로 선정 필요
 
 ## 열린 문제
 - **`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴(P3 전 결정)**: `.gitignore`에는 `!scripts/make-kubeconfig.sh` 예외를 추가함. 그러나 `.claude/settings.json`의 `Read(**/*kubeconfig*)`·`Bash(cat *kubeconfig*)` deny 때문에 Claude가 이 스크립트를 Read/Edit할 수 없고, Gemini 훅도 막는다. 선택지: (a) 이름을 `scripts/make-ai-reader-config.sh`로 바꾸기(권장, deny 유지) (b) 이름 유지 + Bash `sed`로만 편집.
 
 ## 다음 할 일
-- 사용자 값 4종 수신, 도구 설치, pre-commit 차단 시험·하네스 재시험 완료 후 첫 커밋 승인 요청
+- P0 증거 커밋·push(승인) → P1 착수: 리포트 1~2장 설계 초안(Gemini) + Terraform·Conftest·sync-endpoints.sh 초안 → 정적 검사 → 사람 git diff
+- P1 사용자 작업: 로컬 `terraform/terraform.tfvars` 작성(AI에 값 입력 금지)
