@@ -1,0 +1,176 @@
+# P2-service-verify — D-05 증거 (앱·Valkey·Envoy Gateway·Helm 차트)
+# 실제 IP·비밀 값 없음. 로컬 시험은 본인 PC Docker + 더미 데이터·더미 시크릿 전용.
+# 1~3절: 클러스터 배포 전 검증 / 4절 이후: 배포 뒤 추가
+
+## 1. 초안 미실행 정적 검사 (Gemini 호출 006 초안 + Claude 수정 반영 후)
+# 대상: app/(main.py·Dockerfile·requirements.txt), k8s/gateway/ 4종, k8s/patchstep/ 차트, scripts/create-app-secret.sh, scripts/sync-endpoints.sh, tests/app-local-test.sh
+# 도구: Terraform v1.17.1, aquasec/trivy:0.76.1, gitleaks 8.30.1, shellcheck 0.12.0, conftest 0.71.1, Helm v3.22.0
+# 실행: 2026-12-10T08:45:40Z (UTC)
+## 1. terraform fmt -check -recursive
+$ terraform fmt -check -recursive -diff terraform/
+rc=0
+## 2. trivy config (aquasec/trivy:0.76.1, git 비무시 파일 사본, 읽기 전용 마운트)
+$ docker run --rm -v <export>/terraform:/src:ro aquasec/trivy:0.76.1 config --exit-code 1 /src
+rc=0
+## 3. gitleaks (git 비무시 파일 사본, 이력 제외)
+$ gitleaks detect --no-git --redact -s <export>
+5:45PM INF no leaks found
+rc=0
+## 4. shellcheck
+$ shellcheck scripts/*.sh
+rc=0
+## 5. conftest verify (Rego 단위 시험, 정적 입력)
+$ conftest verify -p terraform/policies
+rc=0
+## 6. conftest test — 합성 정상 fixture 통과
+$ conftest test -p terraform/policies terraform/policies/fixtures/sample-pass.json
+rc=0
+## 7. conftest test — 합성 위반 fixture 차단(각각 실패해야 정상)
+$ for f in sample-fail-*.json; do conftest test ...; done
+위반 fixture 차단: 4 / 4
+## 8. 줄 끝 LF 검사(CR 포함 파일 0건이어야 함 — Terraform은 작업 사본을 그대로 읽는다)
+$ python: git ls-files -m -o 바이트 검사
+CR 포함: 없음
+rc=0
+정적 검사 종합 rc=0
+$ shellcheck scripts/*.sh tests/*.sh
+rc=0
+$ python -m py_compile app/main.py
+rc=0
+
+## 1-2. Helm 차트 (Helm v3.22.0)
+$ helm lint k8s/patchstep --set image.tag=0000000
+[INFO] Chart.yaml: icon is recommended
+1 chart(s) linted, 0 chart(s) failed
+rc=0
+$ helm template patchstep k8s/patchstep -n patchstep --set image.tag=0000000 --set hpa.enabled=true --set serviceMonitor.enabled=true
+rc=0  kind: Deployment 2 (patchstep-api, valkey) / Service 3 (patchstep-api, valkey, mariadb[selector 없음]) / PodDisruptionBudget 1 / HorizontalPodAutoscaler 1 / ServiceMonitor 1
+$ helm template patchstep k8s/patchstep -n patchstep                       # image.tag 미지정
+rc=1  (required 검사로 거부 — 정상)
+$ helm template patchstep k8s/patchstep -n patchstep --set image.tag=latest
+rc=1  (latest 거부 — 정상)
+
+## 1-3. trivy config — app/, k8s/ (git 비무시 파일 사본, 읽기 전용 마운트)
+$ docker run --rm -v <export>/app:/src:ro aquasec/trivy:0.76.1 config --exit-code 1 /src
+Dockerfile (dockerfile) Misconfigurations 0
+rc=0
+$ docker run --rm -v <export>/k8s:/src:ro aquasec/trivy:0.76.1 config --exit-code 1 /src
+gateway/envoyproxy.yaml 0 / gateway/gateway.yaml 0 / gateway/gatewayclass.yaml 0 / gateway/httproute.yaml 0
+rc=0
+# 주의: 위 실행은 k8s/patchstep 차트를 결과 표에 넣지 않았다. 차트는 image.tag가 required라 기본 값으로 렌더링되지 않으므로
+#       렌더링 결과를 따로 검사했다(아래).
+$ helm template ... --set image.tag=0000000 --set hpa.enabled=true --set serviceMonitor.enabled=true > rendered/full.yaml
+$ docker run --rm -v <rendered>:/src:ro aquasec/trivy:0.76.1 config --exit-code 1 /src
+full.yaml (kubernetes) Tests: 101 (SUCCESSES: 99, FAILURES: 2)  MEDIUM 2 / HIGH 0 / CRITICAL 0
+KSV-0125 (MEDIUM): Container patchstep-api in deployment patchstep-api uses an image from an untrusted registry.
+KSV-0125 (MEDIUM): Container valkey in deployment valkey uses an image from an untrusted registry.
+rc=1
+# 조치 시험: 이미지 경로를 docker.io/hyjunoh/patchstep-api, docker.io/valkey/valkey로 명시해도 같은 2건(rc=1).
+#           이 검사의 기본 신뢰 레지스트리 목록에 Docker Hub가 없기 때문이다.
+# 판정: 조치하지 않음(사유) — 레지스트리는 사전 결정(Docker Hub `hyjunoh`, 커밋 SHA 태그, latest 금지)이며
+#       교내 사설 레지스트리를 둘 한도 여유가 없다. 보완 통제: 태그 고정(required·latest 거부), 이미지 trivy 스캔(S5),
+#       P3 CI 게이트에서 같은 사유로 예외 처리 여부를 결정한다.
+
+## 2. 로컬 기능·장애 시험 (tests/app-local-test.sh, 본인 PC Docker, 더미 값)
+# 스키마·시드: terraform/modules/db-mariadb/templates/cloud-init.tftpl에서 추출(DB VM과 같은 출처)
+# API 컨테이너: --read-only --tmpfs /tmp --cap-drop ALL, uid 10001
+$ bash tests/app-local-test.sh
+# 실행: 2026-12-10T08:44:57Z (UTC)
+
+## 0. 환경 (로컬 Docker, 더미 값)
+build ok: sha256:5583aa81a4a8
+image: mariadb:11.4, valkey/valkey:8.0-alpine, api uid=10001 (--read-only --cap-drop ALL)
+DB_HOST·VALKEY_HOST=<컨테이너 IP> (K8s는 ClusterIP로 접속하므로, 중지 컨테이너의 Docker DNS 지연이 측정에 섞이지 않게 IP로 지정)
+
+## F1. GET /api/v1/manifest Cache-Aside (db → valkey)
+1st 200 source=db latest=1.1.0 files=3 sig_len=64
+2nd 200 source=valkey
+
+## F2. GET /api/v1/worlds Cache-Aside (db → valkey)
+1st 200 source=db worlds=20
+2nd 200 source=valkey
+
+## F3. POST /api/v1/manifest 인증·검증·캐시 무효화
+토큰 없음: 401
+잘못된 토큰: 401
+형식 위반(sha256 길이): 422
+정상: 201 {"status":"created","patch_version":"9.9.9","file_name":"local-test-9.9.9.pak"}
+POST 직후 GET 200 source=db latest=9.9.9
+
+## F4. GET /healthz
+200 {"status":"ok","db":"ok","valkey":"ok"}
+
+## F5. GET /metrics 라벨(경로 템플릿, 원시 경로 미노출)
+patchstep_http_requests_total{method="GET",route="/api/v1/manifest",status="200"}
+patchstep_http_requests_total{method="GET",route="/api/v1/worlds",status="200"}
+patchstep_http_requests_total{method="GET",route="/healthz",status="200"}
+patchstep_http_requests_total{method="GET",route="unmatched",status="404"}
+patchstep_http_requests_total{method="POST",route="/api/v1/manifest",status="201"}
+patchstep_http_requests_total{method="POST",route="/api/v1/manifest",status="401"}
+patchstep_http_requests_total{method="POST",route="/api/v1/manifest",status="422"}
+원시 경로 라벨(/nope/12345) 건수: 0
+patchstep_cache_requests_total{key="manifest:latest",result="miss"} 2.0
+patchstep_cache_requests_total{key="manifest:latest",result="hit"} 1.0
+patchstep_cache_requests_total{key="worlds:all",result="miss"} 1.0
+patchstep_cache_requests_total{key="worlds:all",result="hit"} 1.0
+patchstep_fault_active 0.0
+
+## F6. /fault_injection scope=local (error · latency · unready · off)
+error 설정: 200
+  → manifest 503 {"error":"fault_injected"}
+off: 200
+  → manifest 200
+latency 700ms 설정 → manifest 200 766ms
+unready 설정 → healthz 503 {"status":"unready","db":"ok","valkey":"ok"}
+off → healthz 200
+
+## F7. /fault_injection scope=all (Valkey 키 fault:global 공유, 3초 후 만료)
+error all 3s: 200 {"mode":"error","scope":"all","expires_at":"2026-12-10T08:45:13.095687+00:00"}
+  → manifest 503 / fault:global TTL=3
+  4초 후 → manifest 200 / fault:global EXISTS=0
+
+## F8. FAULT_INJECTION_ENABLED 미설정·VALKEY_BYPASS=true 인스턴스
+fault_injection: 404 {"error":"not_found"}
+worlds #1 200 source=db
+worlds #2 200 source=db
+healthz 200 {"status":"ok","db":"ok","valkey":"bypass"}
+
+## X1. DB 중단 (docker stop p2-db) — 캐시 키 삭제 후 측정
+worlds #1 503 {"error":"db_unavailable"} 2092ms
+worlds #2 503 {"error":"db_unavailable"} 81ms
+worlds #3 503 {"error":"db_unavailable"} 85ms
+healthz 200 53ms {"status":"ok","db":"down","valkey":"ok"}
+DB 재기동 후 IP 동일: yes
+DB 재기동 → worlds 200 복귀까지 1879ms source=db
+
+## X2. Valkey 무응답 (docker pause p2-valkey)
+worlds #1 200 source=db 614ms
+worlds #2 200 source=db 129ms
+worlds #3 200 source=db 113ms
+healthz 200 69ms {"status":"ok","db":"ok","valkey":"down"}
+fault all: 503 {"error":"valkey_unavailable","scope":"all"}
+unpause 후 worlds #1 200 source=valkey
+unpause 후 worlds #2 200 source=valkey
+
+## X3. Valkey 중지 (docker stop p2-valkey, IP 직접 지정)
+worlds #1 200 source=db 615ms
+worlds #2 200 source=db 125ms
+worlds #3 200 source=db 117ms
+healthz 200 79ms {"status":"ok","db":"ok","valkey":"down"}
+
+## S1. 컨테이너 로그에 더미 시크릿 값 노출 여부
+로그 줄 수: 52, DB_PASSWORD 일치: 0, SIGNING_KEY 일치: 0, DEPLOY_TOKEN 일치: 0
+2026-12-10 08:45:30,365 INFO GET /api/v1/worlds 200 1.3ms
+2026-12-10 08:45:30,510 INFO GET /api/v1/worlds 200 1.3ms
+2026-12-10 08:45:30,644 INFO GET /healthz 200 3.8ms
+
+## 완료 (trap으로 컨테이너·네트워크·임시 폴더 정리)
+rc=0
+
+## 3. 장애 시 첫 응답 지연 — Claude가 실측으로 찾아 고친 2건 (같은 시험, 수정 전후)
+| 상황 | 수정 전 첫 요청 | 원인 | 수정 | 수정 후 첫 요청 | 이후 요청 |
+|---|---|---|---|---|---|
+| Valkey 무응답(pause)·중지 | 200 db 9925ms / 9656ms | redis-py 기본 재시도(지수 백오프)가 호출마다 반복(socket_timeout 0.5s) | `retry=Retry(NoBackoff(), 0)`, `retry_on_timeout=False` | 200 db 614ms / 615ms | 약 110~130ms (차단기 5s) |
+| DB 중지 | 503 8036ms | 풀 연결 `ping(reconnect=True)` 재연결 + 실패 뒤 `_new_db_conn()` 재연결 = 연결 시도 2회, 로컬 측정은 DNS 이름(p2-db) 접속이라 중지 컨테이너 DNS 지연까지 포함 | `ping(reconnect=False)`(재연결은 1회), 시험은 IP 접속(K8s ClusterIP와 같은 조건) | 503 2092ms (= connect_timeout 2s 1회) | 약 80ms (차단기 2s), healthz 53ms db=down |
+# 주의: DB 행은 코드 수정과 접속 방식(DNS→IP)을 함께 바꿔 측정했다 — 두 요인의 기여도는 나누어 재지 않았다.
+# 기대 효과: 앞단 edge-nginx stale 폴백(P4)이 빨리 동작하도록, 백엔드 장애 시 API가 오래 붙잡지 않고 503/DB 폴백으로 즉시 응답한다.

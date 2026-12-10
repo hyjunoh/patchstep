@@ -1,0 +1,43 @@
+# Envoy Gateway 데이터 플레인(Envoy Proxy) 배포·노출 설정
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: patchstep-proxy
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        name: envoy-patchstep-gw
+        replicas: 2
+        pod:
+          # 워커 2대 이상일 때 노드 분산, 워커 1대에서도 스케줄 가능하도록 설정
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  gateway.envoyproxy.io/owning-gateway-name: patchstep-gw
+                  gateway.envoyproxy.io/owning-gateway-namespace: patchstep
+        container:
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+      envoyService:
+        type: NodePort
+        # edge-nginx가 어느 노드 IP로 접속해도 정상 파드로 전달되도록 Cluster 사용
+        externalTrafficPolicy: Cluster
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - port: 80
+                  protocol: TCP
+                  nodePort: 30080

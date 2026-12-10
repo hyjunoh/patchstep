@@ -1,0 +1,21 @@
+{{- if .Values.serviceMonitor.enabled }}
+# kube-prometheus-stack용 patchstep-api ServiceMonitor
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: patchstep-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "patchstep.apiLabels" . | nindent 4 }}
+    {{- with .Values.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "patchstep.apiSelectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: {{ .Values.serviceMonitor.path }}
+      interval: {{ .Values.serviceMonitor.interval }}
+{{- end }}

@@ -387,26 +387,13 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 단계 3~4: K8s patchstep 네임스페이스 Service/Endpoints mariadb · egress-db
+# 단계 3~4: K8s patchstep 네임스페이스 Endpoints/mariadb · egress-db
 # ---------------------------------------------------------------------------
 if kubectl --kubeconfig "$KUBECONFIG" get namespace patchstep >/dev/null 2>&1; then
-  log "단계 3: patchstep ns Service/mariadb · Endpoints/mariadb (${MASKED_DB}:3306) 갱신"
-  apply_yaml_stdin "단계 3 (patchstep Service/Endpoints mariadb)" <<EOF
-apiVersion: v1
-kind: Service
-metadata:
-  name: mariadb
-  namespace: patchstep
-  labels:
-    app.kubernetes.io/name: mariadb
-    app.kubernetes.io/managed-by: sync-endpoints
-spec:
-  ports:
-    - name: mysql
-      port: 3306
-      targetPort: 3306
-      protocol: TCP
----
+  # selectorless Service/mariadb는 Helm 차트(k8s/patchstep) 소유 — 여기서는 Endpoints만 관리한다
+  # (같은 Service를 두 곳에서 만들면 Helm 소유권 충돌·Argo CD drift가 생긴다. 사설 IP는 Git에 남기지 않는다)
+  log "단계 3: patchstep ns Endpoints/mariadb (${MASKED_DB}:3306) 갱신"
+  apply_yaml_stdin "단계 3 (patchstep Endpoints/mariadb)" <<EOF
 apiVersion: v1
 kind: Endpoints
 metadata:
@@ -567,7 +554,7 @@ log "컨트롤 노드: ${#CONTROL_IPS[@]}대 (${MASKED_CONTROLS})"
 log "워커 노드  : ${#WORKER_IPS[@]}대 (${MASKED_WORKERS})"
 log "단계 1 edge-nginx     : ${STEP1_STATUS}"
 log "단계 2 db-mariadb     : ${STEP2_STATUS}"
-log "단계 3 mariadb svc/ep : ${STEP3_STATUS}"
+log "단계 3 mariadb ep     : ${STEP3_STATUS}"
 log "단계 4 egress-db np   : ${STEP4_STATUS}"
 log "단계 5 monitoring ep  : ${STEP5_STATUS}"
 log "소요 시간  : ${SECONDS}초"

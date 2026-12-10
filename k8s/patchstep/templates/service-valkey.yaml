@@ -1,0 +1,17 @@
+# Valkey 내부 전용 ClusterIP Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "patchstep.valkeyLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "patchstep.valkeySelectorLabels" . | nindent 4 }}
+  ports:
+    - name: valkey
+      port: {{ .Values.valkey.port | default 6379 }}
+      targetPort: valkey
+      protocol: TCP

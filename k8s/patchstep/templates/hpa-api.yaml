@@ -1,0 +1,24 @@
+{{- if .Values.hpa.enabled }}
+# CPU 사용률 기반 patchstep-api 오토스케일러
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: patchstep-api-hpa
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "patchstep.apiLabels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: patchstep-api
+  minReplicas: {{ .Values.hpa.minReplicas }}
+  maxReplicas: {{ .Values.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hpa.targetCPUUtilizationPercentage }}
+{{- end }}

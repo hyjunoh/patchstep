@@ -1,0 +1,17 @@
+# patchstep-api ClusterIP Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: patchstep-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "patchstep.apiLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "patchstep.apiSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.api.port | default 8000 }}
+      targetPort: http
+      protocol: TCP

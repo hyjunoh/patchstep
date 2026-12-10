@@ -1,0 +1,73 @@
+# 패치스텝 Helm 차트 기본값
+image:
+  repository: hyjunoh/patchstep-api
+  # 배포 시 반드시 커밋 SHA로 지정한다(latest 금지, 템플릿에서 required 검증)
+  tag: ""
+  pullPolicy: IfNotPresent
+
+replicas: 2
+
+api:
+  port: 8000
+  env:
+    DB_HOST: "mariadb"
+    DB_PORT: "3306"
+    DB_NAME: "patchstep"
+    DB_USER: "patchstep_app"
+    VALKEY_HOST: "valkey"
+    VALKEY_PORT: "6379"
+    CACHE_TTL_SECONDS: "30"
+    VALKEY_TIMEOUT_MS: "500"
+    VALKEY_BYPASS: "false"
+    FAULT_INJECTION_ENABLED: "true"
+
+# DB_PASSWORD, SIGNING_KEY, DEPLOY_TOKEN 키를 보유한 사전 생성 Secret 이름
+existingSecret: patchstep-secret
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+nodeSelector: {}
+affinity: {}
+tolerations: []
+
+hpa:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 4
+  targetCPUUtilizationPercentage: 50
+
+pdb:
+  minAvailable: 1
+
+valkey:
+  image:
+    repository: valkey/valkey
+    tag: "8.0-alpine"
+    pullPolicy: IfNotPresent
+  port: 6379
+  maxmemory: "64mb"
+  maxmemoryPolicy: "allkeys-lru"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
+mariadb:
+  port: 3306
+
+# kube-prometheus-stack CRD 설치 이후 enabled: true로 전환한다
+serviceMonitor:
+  enabled: false
+  labels:
+    release: kps
+  path: /metrics
+  interval: 15s

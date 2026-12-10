@@ -93,3 +93,24 @@
   1. (Gemini) 디렉터리 트리에서 단위 시험 11건을 `patchstep.rego`에 있다고 적음 → `patchstep_test.rego` 줄 추가(과제문 읽기 범위에 시험 파일이 없어 추정한 것 — 범위 밖 사실은 쓰지 말라는 규칙을 과제문에 명시).
   2. (Gemini) data 소스 속성을 `filter.name = var.zone_name`처럼 실제와 다른 표기로 씀 → `filter { name = "name", value = ... }`.
   3. (Claude 증거 오류를 Gemini가 그대로 옮김) `evidence/P1-iac-gates.txt` 1절 trivy 명령 표시 문자열에 실제로 쓰지 않은 `--severity CRITICAL,HIGH,MEDIUM,LOW`가 있었음 → 증거에 정정 주석, 리포트는 `config --exit-code 1`(전 등급)로 수정. 증거의 명령 줄은 실행 문자열을 그대로 옮겨 적는다.
+
+### [P2] 앱·Envoy Gateway·Helm 차트 초안 (2026-12-10 17:23)
+- 사용 모델: Gemini (`scripts/agy-draft.py` 호출 006, `--out` 20파일, 542.8초, 도구 75회·거부 0·`--out` 밖 변경 0) / Claude (과제문·정적 검사·정독·로컬 실행 시험·수정, `scripts/create-app-secret.sh`·`tests/app-local-test.sh` 단독 작성)
+- 맡긴 일: FastAPI 앱(Cache-Aside·HMAC 서명·Prometheus 지표·`/fault_injection`), 다단계 Dockerfile(S5용 취약 기준 이미지 ARG), Envoy Gateway v1.8 리소스 4종(NodePort 30080·`externalTrafficPolicy: Cluster`), Helm 차트(api·Valkey·selector 없는 mariadb Service·PDB·HPA·ServiceMonitor)
+- AI 결과 요약: 앱 1파일·차트 14파일·게이트웨이 4파일. 태그 `required`·`latest` 거부, HPA 사용 시 `replicas` 생략, 지표 라벨을 라우트 템플릿으로 고정하는 등 과제문 요구는 대부분 반영
+- 확인 방법: `py_compile`·`helm lint`·`helm template`(3가지 값 조합)·`trivy config`·`gitleaks`·CR 검사 → Claude 정독 → 본인 PC Docker에서 더미 DB·Valkey로 기능 8항목·장애 3항목 실행 시험(`tests/app-local-test.sh`, `evidence/P2-service-verify.txt` 1~3절). 이번 초안의 diff 확인은 사용자 위임(PROGRESS 사전 결정 4)으로 Claude가 수행
+- 판정: **틀림** (5건, 정적 검사·정독·실행 시험에서 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지:
+  1. (Claude 정독 — 기능 오류) `/fault_injection` scope=all이 Valkey 쓰기 실패를 `suppress(Exception)`로 삼키고 200을 돌려줌 → 다른 파드에는 장애 창이 적용되지 않았는데 성공으로 보고됨. → 쓰기 실패 시 503 `valkey_unavailable`(로컬 시험 X2에서 확인).
+  2. (trivy KSV-0020·0021) Valkey 컨테이너 `runAsUser`·`runAsGroup`·`fsGroup` 999 → 10001(이미지 기본 사용자 대신, `/data`는 emptyDir).
+  3. (trivy 렌더링 결과 `namespace: default`) 차트 템플릿 전체에 `metadata.namespace` 없음 → `{{ .Release.Namespace }}` 추가(Argo CD·`kubectl apply` 경로에서도 대상 네임스페이스 고정).
+  4. (렌더링 검사) `service-valkey.yaml` selector 들여쓰기 `nindent 6` → `nindent 4`.
+  5. (로컬 장애 시험 — 가용성) DB 중지 시 요청마다 약 8초 대기 후 500, Valkey 무응답 시 요청이 멈춤 → DB 2초·Valkey 5초 회로 차단기, `DBUnavailable` → 503 처리기, Valkey 호출을 래퍼로 일원화.
+  재발 방지: 앱 과제문에 "의존성 장애 시 응답 시간 상한·상태 코드"를 수치로 명시하고, 차트 검사는 렌더링 결과로 한다.
+
+### [P2] Claude 회로 차단기 보완 후에도 남은 장애 첫 요청 지연·정적 검사 누락 (2026-12-10 17:45)
+- 사용 모델: Claude (위 5번 차단기 설계·정적 검사 묶음) / 적발: 로컬 장애 시험의 첫 요청 시간 측정, trivy 결과 표 대조
+- AI 결과 요약: 차단기만 넣고 클라이언트 라이브러리의 재시도·재연결 동작을 확인하지 않았다. ① redis-py 기본 재시도(지수 백오프) 때문에 Valkey 장애 직후 첫 요청이 9925ms(무응답)·9656ms(중지)였다(`socket_timeout` 0.5초인데도). ② 풀 연결의 `ping(reconnect=True)` 재연결이 실패한 뒤 `_new_db_conn()`이 한 번 더 연결해, DB 중지 직후 첫 요청이 8036ms였다(로컬은 DNS 이름 접속이라 중지 컨테이너 DNS 지연 포함). ③ `trivy config k8s/`가 `image.tag` required 때문에 차트를 렌더링하지 못하고 결과 표에서 조용히 뺐는데, rc=0만 보고 통과로 볼 뻔했다.
+- 확인 방법: 같은 시험을 수정 전후로 반복 측정 — ① `retry=Retry(NoBackoff(), 0)`·`retry_on_timeout=False` → 614ms·615ms ② `ping(reconnect=False)`(재연결 1회), IP 접속 → 2092ms(= connect_timeout 2초 1회) ③ 결과 표의 대상 파일 목록 대조 → 렌더링 결과를 따로 검사해 KSV-0125 2건 확인(Docker Hub 사용 사전 결정으로 미조치, 사유는 증거 1-3절)
+- 판정: **틀림** (실행 시험에서 적발, 배포 전)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정 반영, 측정을 `tests/app-local-test.sh` X1~X3으로 고정. DB 행은 코드 수정과 접속 방식(DNS→IP)을 함께 바꿔 측정해 두 요인을 나누어 재지 않았다는 점을 증거에 적었다. 재발 방지: 타임아웃을 정할 때 클라이언트 라이브러리의 기본 재시도·재연결 횟수를 함께 확인하고, 스캐너는 rc뿐 아니라 **검사된 대상 목록**까지 확인한다.

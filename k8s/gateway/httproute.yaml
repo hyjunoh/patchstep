@@ -1,0 +1,31 @@
+# Patchstep API 라우팅 규칙 (/fault_injection은 클러스터 내부 전용으로 제외)
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: patchstep-route
+  namespace: patchstep
+spec:
+  parentRefs:
+    - name: patchstep-gw
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/v1
+      backendRefs:
+        - name: patchstep-api
+          port: 8000
+    - matches:
+        - path:
+            type: Exact
+            value: /healthz
+      backendRefs:
+        - name: patchstep-api
+          port: 8000
+    - matches:
+        - path:
+            type: Exact
+            value: /metrics
+      backendRefs:
+        - name: patchstep-api
+          port: 8000

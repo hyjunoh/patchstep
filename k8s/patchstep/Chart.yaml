@@ -1,0 +1,6 @@
+apiVersion: v2
+name: patchstep
+description: 패치스텝(Patchstep) 패치 매니페스트 API 및 Valkey 캐시 Helm 차트
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

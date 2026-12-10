@@ -1,0 +1,13 @@
+# 롤링 업데이트·노드 정비 시 최소 가용 파드 수를 보장하는 PDB
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: patchstep-api-pdb
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "patchstep.apiLabels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "patchstep.apiSelectorLabels" . | nindent 6 }}
