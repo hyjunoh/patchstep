@@ -1,0 +1,58 @@
+# Argo CD 차트 10.2.2(Argo CD v3.4.6) — Patchstep GitOps(풀 방식, 공개 GitHub 저장소, 배포 키 없음)
+# 설치: helm install argocd argo/argo-cd --version 10.2.2 -n argocd --create-namespace -f k8s/argocd/values.yaml
+# 배치: 도식 2-1대로 worker-1(role=core-ops). 설치 직전 워커 메모리 사용률 61%(85% 미만 → 일반 모드, U-03-5).
+#       85%를 넘으면 core 모드(UI·API 서버 없음)로 바꾼다.
+# 초기 admin 비밀번호(Secret/argocd-initial-admin-secret) 확인·변경은 사용자가 별도 터미널에서 한다(Claude 세션은 Secret 조회 거부).
+# Argo CD 자신은 Argo CD로 관리하지 않는다(클러스터 애드온 — Helm 값 파일로 재설치).
+
+global:
+  nodeSelector:
+    kubernetes.io/os: linux
+    role: core-ops
+
+# 쓰지 않는 구성요소는 끈다(메모리 절약): SSO(dex)·알림(notifications)·ApplicationSet
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+
+configs:
+  cm:
+    # Git 폴링 주기(기본값 그대로 명시): 120초 + 최대 60초 지터. 시연 중에는 refresh 어노테이션으로 즉시 반영한다.
+    timeout.reconciliation: 120s
+    timeout.reconciliation.jitter: 60s
+    # 로컬 admin만 쓴다. UI 터미널(exec)은 끈 상태 유지
+    admin.enabled: true
+    exec.enabled: false
+
+# 1 replica · 작은 요청값. limits는 실측 뒤 조정한다(설치 뒤 kubectl top으로 확인).
+controller:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+server:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+repoServer:
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+redis:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi

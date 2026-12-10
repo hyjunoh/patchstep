@@ -85,6 +85,14 @@ jobs:
         with:
           tflint_version: v0.66.0
 
+      # tflint는 루트 변수 ssh_public_key_path 기본값(~/.ssh/id_ed25519.pub)을 file()·fileexists()로 평가한다.
+      # 러너 안에서만 쓰는 일회용 더미 키를 만든다(실제 키와 무관, 저장소·아티팩트에 남지 않음).
+      - name: tflint용 일회용 더미 SSH 키 생성
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          ssh-keygen -q -t ed25519 -N '' -C ci-dummy -f "$HOME/.ssh/id_ed25519"
+
       - name: TFLint 초기화 및 검사
         env:
           GITHUB_TOKEN: ${{ github.token }}

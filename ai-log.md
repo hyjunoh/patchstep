@@ -151,3 +151,17 @@
 - 확인 방법: actionlint 1.7.12(연동 shellcheck 동작을 SC2086 카나리로 확인) 0건, YAML 파싱, gitleaks, CR, 저장소 `.trivyignore.yaml`로 렌더링 결과 trivy rc=0 → 사람 `git diff` 확인 → (push 뒤) Actions 실행 결과
 - 판정: **틀림** 1건 + 보완 2건(정독에서 적발, 실행 전)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: ① `image` job에 `needs`가 없어 gitleaks·IaC 게이트가 실패해도 수동 푸시가 진행될 수 있었음(Gemini가 "가정"으로만 적고 반영하지 않음) → `needs: [secrets, iac]`. ② trivy 7회 실행이 매번 DB를 새로 받음 → job 안 공유 볼륨 `trivy-cache`. ③ 같은 job에서 `terraform init`이 만든 `.terraform/`이 trivy config 대상에 들어감 → `--skip-dirs "**/.terraform"`. 재발 방지: CI 과제문에 "배포·푸시 단계는 모든 게이트 job 뒤(`needs`)"를 명시한다.
+
+### [P3] CI 1차 실행 실패 — lock 파일 Linux 해시 누락·tflint 기본 키 경로 (2026-12-10 21:10)
+- 사용 모델: Claude (P1 Terraform 게이트를 Windows 로컬에서만 검증, CI 과제문 작성, 원인 추정) / 적발: GitHub Actions 1차 실행(run 48540915921, `iac` job "Terraform 형식·초기화·구문 검사" 실패) → 공개 API로는 로그 403이라 Linux 컨테이너에서 재현
+- AI 결과 요약: ① lock 파일 `h1:` 해시가 P1의 Windows 플랫폼 1개뿐. ② 루트 변수 `ssh_public_key_path` 기본값(`~/.ssh/id_ed25519.pub`)을 tflint가 `file()`·`fileexists()`로 평가하는데 러너에는 파일이 없음. 둘 다 로컬에서는 실제 Windows provider·실제 키가 있어 드러나지 않았다. 또 Claude는 처음에 "readonly init이 실패"라고 추정했으나 재현해 보니 init은 경고만 내고 성공(rc=0), 실패는 다음 명령 `validate`("cached package ... does not match any of the checksums")였다.
+- 확인 방법: 커밋된 `terraform/`만 `git archive`로 뽑은 사본(tfvars·tfstate 없음)에서 `hashicorp/terraform:1.17.1`로 CI 순서 재현 → init rc=0·validate rc=1 → `terraform providers lock -platform=linux_amd64 -platform=windows_amd64`(모듈 미설치로 1회 rc=1 → init 뒤 rc=0) → 새 lock으로 깨끗한 사본에서 fmt·init readonly·validate 모두 rc=0(경고도 사라짐), Windows 로컬 validate rc=0. tflint는 `ghcr.io/terraform-linters/tflint:v0.66.0` 컨테이너에서 rc=1 재현 → 더미 키 파일이 있으면 rc=0. 나머지 단계도 Linux에서 사전 실행: trivy `--skip-dirs` 0건, promtool 스크립트의 awk 추출 mawk(ubuntu:24.04) = gawk
+- 판정: **틀림** (CI에서 적발, 클러스터·인프라 영향 없음)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: lock 파일에 linux_amd64 `h1:` 1줄 추가, CI tflint 직전에 러너 전용 일회용 더미 키(`ssh-keygen`) 생성 단계 추가. 재발 방지: CI에 넣는 게이트는 로컬(Windows) 결과로 갈음하지 않고 Linux 컨테이너에서 같은 명령을 먼저 돌려 본다. 원인은 추정으로 고치지 않고 재현으로 확정한다.
+
+### [P3] 대시보드 5xx 1분 식 데이터 없음·임계선 화면 밖 (2026-12-10 21:05)
+- 사용 모델: Claude (Gemini 007 과제문의 PromQL 표 작성) / 적발: 사용자 Grafana 화면 확인
+- AI 결과 요약: "5xx 에러율" A식이 `sum(rate(...5..)) / sum(rate(...))`라 5xx가 한 번도 없으면 분자 시계열이 없어 식 전체가 데이터 없음(기록 규칙에는 `or vector(0)`을 넣었으나 과제문 표에는 빠뜨림). 또 값이 전부 0이면 Grafana가 축을 0~100(10000%)으로 잡아 7.2% 임계선이 바닥에 붙고, p95·송신 패널의 임계선(250 ms·1 MiB/s)은 화면 밖이었다. Gemini는 지시를 글자 그대로 따랐으므로 Gemini 오류가 아니다.
+- 확인 방법: 수정 식을 실제 Prometheus에서 평가(트래픽 구간 0, 무요청 구간 NaN) → JSON 파싱·CR → 사람 diff 확인
+- 판정: **틀림** (적용 후 화면 확인에서 적발)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: A식에 `or vector(0)`, 5xx·p95·송신 패널에 `axisSoftMin 0`·`axisSoftMax`(0.1·0.3 s·1.2 MiB/s). 재발 방지: 비율 식은 분자가 없을 때를 기록 규칙과 대시보드 양쪽에서 같은 방식으로 처리하고, 대시보드는 JSON 검사 뒤 실제 화면까지 확인한다.

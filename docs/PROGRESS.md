@@ -77,7 +77,9 @@
 ## P3 진행 상세
 - [x] ① 컷 2 결정 확인: 전부 유지(AIOps·CI·Argo CD 수행), 결정 4(diff 위임) 종료
 - [x] ② `k8s/observability/slo-rules.yaml`(Claude, 기록 8·알림 3, 한 그룹 15s)·`grafana-dashboard.json`(Gemini 007, 패널 11)·`kps-values.yaml` group_wait 30s→10s·`tests/slo-rules.test.yaml`+`tests/slo-rules-test.sh`(promtool 단위 시험) → 정적 검사 전부 통과(그룹 분리로 값 흔들림 적발·수정) → 사람 diff → apply·대시보드 ConfigMap·`helm upgrade kps`(REVISION 2, 17초) → rules health=ok·group_wait 10s(37초 뒤 반영)·사이드카 로드 → 엣지 경유 10분 1,150건 전부 200, SLI 1·p95 9.7 ms·Valkey 96.7%, Patchstep 알림 0건 → `evidence/P3-observability-slo.txt` (Grafana 화면 캡처는 사용자 선택, 미첨부 시 미확인)
-- [ ] ③ CI: `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml`(Gemini 008 + Claude 수정 3건: `needs`·trivy 캐시·`.terraform` 제외) → actionlint 0·trivy 렌더링 rc=0 → [x] 사람 diff → [ ] P3 1차 커밋·push 승인 → [ ] Actions Green 캡처
+- [ ] ③ CI: `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml`(Gemini 008 + Claude 수정 3건: `needs`·trivy 캐시·`.terraform` 제외) → actionlint 0·trivy 렌더링 rc=0 → [x] 사람 diff → [x] P3 1차 커밋 d710706 push(20:59 KST)
+  → CI 1차 run 48540915921 **failure**(`secrets` 통과, `iac` Terraform 단계 실패) → Linux 컨테이너 재현: lock `h1:` Windows만 → `validate` 실패, tflint는 기본 키 경로 `file()` 실패 → lock linux 해시 추가·CI 더미 키 단계 → 사본에서 전 단계 rc=0 → [x] 사람 diff → [ ] 2차 커밋·push → [ ] Actions Green
+  · 대시보드 보완(사용자 화면 확인): 5xx 1분 식 `or vector(0)`·임계선 축 범위 → [x] 사람 diff → [ ] ConfigMap 재적용
 - [ ] ③ Argo CD 10.2.2(worker-1 사용률 61%·limits 84% → 일반 모드, dex·notifications·applicationset 끔 검토) → `k8s/argocd/patchstep-app.yaml`(`helm.releaseName: patchstep` 필수 — 차트 셀렉터가 `.Release.Name` 사용, `values.yaml` `image.tag: 4f45b04` 커밋) → 동기화·`git revert` 롤백 → `evidence/P3-cicd-argocd.txt`
 - [ ] ④ 접근 제어·RBAC → `evidence/P4-security-access.txt`
 - [ ] ⑤ AIOps 하네스(`scripts/make-ai-reader-config.sh`는 사용자가 복사해 둠, 미커밋 — NS 기본값 수정 대기)
@@ -115,5 +117,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P3 ③: P3 1차 커밋·push(승인 대기) → Actions Green 확인 → Argo CD 값·Application 초안 → 사람 diff.
+- P3 ③: 대시보드 ConfigMap 재적용·2차 커밋(lock·CI·대시보드·Argo CD 초안·values 태그)·push 승인 대기 → Actions Green → `helm install argocd` → 사용자 admin 비밀번호 변경 → Application 적용 → 동기화·revert 시연.
 - P3 사용자 작업: `scripts/make-ai-reader-config.sh` 복사(`cp`), GitHub Actions Secrets(Docker Hub 토큰) 등록, Argo CD 초기 admin 비밀번호 확인·변경(별도 터미널), 각 초안 `git diff` 확인, 커밋·push 승인.

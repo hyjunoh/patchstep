@@ -1,8 +1,9 @@
 # 패치스텝 Helm 차트 기본값
 image:
   repository: hyjunoh/patchstep-api
-  # 배포 시 반드시 커밋 SHA로 지정한다(latest 금지, 템플릿에서 required 검증)
-  tag: ""
+  # 커밋 SHA 태그만 쓴다(latest 금지, 템플릿에서 required 검증).
+  # P3부터 Argo CD(patchstep-app)가 이 값으로 배포한다 — 태그 변경은 이 줄을 커밋·push해 반영한다(S5 패치 포함).
+  tag: "4f45b04"
   pullPolicy: IfNotPresent
 
 replicas: 2

@@ -1,0 +1,53 @@
+# Argo CD AppProject·Application — patchstep-app (공개 GitHub k8s/patchstep 차트 → patchstep ns)
+# 적용: kubectl apply -f k8s/argocd/patchstep-app.yaml  (Argo CD 설치 뒤)
+# 풀 방식: 클러스터 안 Argo CD가 GitHub로 HTTPS 아웃바운드 폴링(배포 키·VPN 인바운드 개방 없음).
+# Argo CD가 관리하지 않는 것(스크립트·사용자 소유):
+#   - Endpoints/mariadb: scripts/sync-endpoints.sh가 DB VM IP로 갱신. Argo CD 기본 resource.exclusions(Endpoints·EndpointSlice)로 감시 자체에서 빠진다.
+#   - NetworkPolicy/patchstep-egress-db: sync-endpoints.sh --with-db-egress가 만든다(S4). 차트 밖 객체라 추적 주석이 없어 prune 대상이 아니다.
+#   - Secret/patchstep-secret: scripts/create-app-secret.sh(사용자). 프로젝트에서 Secret 종류 관리를 막는다.
+---
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: patchstep
+  namespace: argocd
+spec:
+  description: Patchstep 런처 패치 게이트웨이 (patchstep ns만)
+  sourceRepos:
+    - https://github.com/hyjunoh/patchstep.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: patchstep
+  # 클러스터 범위 리소스(ClusterRole·CRD·Namespace 등)는 만들 수 없다
+  clusterResourceWhitelist: []
+  # Secret은 Git에 두지 않는다 — Argo CD가 만들거나 지우지 못하게 막는다
+  namespaceResourceBlacklist:
+    - group: ""
+      kind: Secret
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: patchstep-app
+  namespace: argocd
+spec:
+  project: patchstep
+  source:
+    repoURL: https://github.com/hyjunoh/patchstep.git
+    targetRevision: main
+    path: k8s/patchstep
+    helm:
+      # 차트 셀렉터 라벨이 app.kubernetes.io/instance: {{ .Release.Name }}이다.
+      # 기존 helm 릴리스 이름(patchstep)과 같게 두지 않으면 Deployment 셀렉터가 바뀌어(불변 필드) 동기화가 실패한다.
+      releaseName: patchstep
+      # 값은 k8s/patchstep/values.yaml만 쓴다(이미지 태그도 그 파일에 커밋 — 클러스터 밖 --set 없음)
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: patchstep
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+  revisionHistoryLimit: 10

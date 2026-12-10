@@ -365,7 +365,9 @@
             "fillOpacity": 10,
             "thresholdsStyle": {
               "mode": "line"
-            }
+            },
+            "axisSoftMin": 0,
+            "axisSoftMax": 0.1
           }
         },
         "overrides": []
@@ -386,7 +388,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(patchstep_http_requests_total{namespace=\"patchstep\", job=\"patchstep-api\", route=~\"/api/v1/.+\", status=~\"5..\"}[1m])) / sum(rate(patchstep_http_requests_total{namespace=\"patchstep\", job=\"patchstep-api\", route=~\"/api/v1/.+\"}[1m]))",
+          "expr": "(sum(rate(patchstep_http_requests_total{namespace=\"patchstep\", job=\"patchstep-api\", route=~\"/api/v1/.+\", status=~\"5..\"}[1m])) or vector(0)) / sum(rate(patchstep_http_requests_total{namespace=\"patchstep\", job=\"patchstep-api\", route=~\"/api/v1/.+\"}[1m]))",
           "legendFormat": "1분"
         },
         {
@@ -436,7 +438,9 @@
             "fillOpacity": 10,
             "thresholdsStyle": {
               "mode": "line"
-            }
+            },
+            "axisSoftMin": 0,
+            "axisSoftMax": 0.3
           }
         },
         "overrides": []
@@ -555,7 +559,9 @@
             "fillOpacity": 10,
             "thresholdsStyle": {
               "mode": "line"
-            }
+            },
+            "axisSoftMin": 0,
+            "axisSoftMax": 1258291
           }
         },
         "overrides": []
