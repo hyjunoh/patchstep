@@ -1,0 +1,68 @@
+# 사람 운영자 조치용 권한 — ServiceAccount/sre-operator (patchstep ns 한정, AI에게 발급하지 않는다)
+# 읽기는 rbac-readonly.yaml의 Role/patchstep-readonly를 그대로 묶고, 조치 권한은 "파드 축출(eviction → 재생성)" 하나만 더한다.
+#   pods delete 대신 Eviction API를 쓰는 이유: PDB(patchstep-api-pdb minAvailable 1)를 지켜 마지막 정상 파드는 내보내지 못한다
+#   (trivy KSV-0048도 pods 쓰기 권한을 MEDIUM으로 차단). 사용 예: kubectl create --raw /api/v1/namespaces/patchstep/pods/<파드>/eviction
+#   -f eviction.json  ({"apiVersion":"policy/v1","kind":"Eviction","metadata":{"name":"<파드>","namespace":"patchstep"}})
+# 배포 변경(replicas·이미지 태그·설정)은 kubectl이 아니라 k8s/patchstep/values.yaml 커밋 → Argo CD 동기화로만 한다.
+#   Argo CD selfHeal이 켜져 있어 kubectl patch·scale·rollout restart는 곧바로 Git 상태로 되돌려진다 → Deployment 쓰기 권한을 주지 않는다.
+# 불허: Secret·ConfigMap, exec·attach·port-forward, 파드 직접 삭제, Deployment·Service·NetworkPolicy 쓰기, 다른 네임스페이스·클러스터 범위
+#   (S4 1차 차단 NetworkPolicy는 관리자 kubeconfig로 사람 승인 뒤 적용하고 같은 파일을 커밋한다 — CLAUDE.md 불변식)
+# 토큰: kubectl -n patchstep create token sre-operator --duration=1h (필요할 때만, 저장소 밖 보관)
+# 적용 순서: rbac-readonly.yaml → rbac-remediate.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: sre-operator
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: ops-rbac
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: patchstep-remediate
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: ops-rbac
+rules:
+  # 멈춘·비정상 파드를 축출해 ReplicaSet이 새로 만들게 한다(Git 상태는 바뀌지 않음, PDB 준수)
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: patchstep-readonly-sre-operator
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: ops-rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: patchstep-readonly
+subjects:
+  - kind: ServiceAccount
+    name: sre-operator
+    namespace: patchstep
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: patchstep-remediate-sre-operator
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: ops-rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: patchstep-remediate
+subjects:
+  - kind: ServiceAccount
+    name: sre-operator
+    namespace: patchstep

@@ -1,0 +1,61 @@
+# AIOps 진단용 읽기 전용 권한 — ServiceAccount/ai-reader (patchstep ns 한정)
+# 용도: S1·S4 진단 때 본인 PC의 claude -p가 쓰는 kubeconfig(~/.kube/ai-reader.config, 저장소 밖)의 주체.
+#   토큰은 NS=patchstep bash scripts/make-ai-reader-config.sh ai-reader 2h 로 2시간짜리만 발급한다(Secret 기반 장기 토큰 없음).
+# 허용: 진단에 필요한 객체 조회(get·list·watch)와 파드 로그(pods/log get — 원문은 scripts/masked-logs.sh가 마스킹해 전달)
+# 불허: Secret·ConfigMap 조회, exec·attach·port-forward, 모든 쓰기(create·update·patch·delete), 다른 네임스페이스·클러스터 범위
+# Argo CD 관리 경로(k8s/patchstep) 밖이라 동기화·prune 대상이 아니다. 적용: kubectl apply -f k8s/rbac/rbac-readonly.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ai-reader
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: aiops-rbac
+# 파드에 마운트하지 않는다 — 토큰은 kubectl create token으로만 단기 발급
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: patchstep-readonly
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: aiops-rbac
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "services", "endpoints", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: patchstep-readonly-ai-reader
+  namespace: patchstep
+  labels:
+    app.kubernetes.io/part-of: patchstep
+    app.kubernetes.io/component: aiops-rbac
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: patchstep-readonly
+subjects:
+  - kind: ServiceAccount
+    name: ai-reader
+    namespace: patchstep
