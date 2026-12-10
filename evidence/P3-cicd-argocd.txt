@@ -79,6 +79,13 @@ ARTIFACT patchstep-api-f116aae-scan  171,951 bytes  (취약점 보고·시크릿
 # CI(GitHub 러너)와 CD(클러스터 안 Argo CD 폴링)는 서로 독립이다. 현재 Argo CD는 CI 결과를 기다리지 않는다 — 이미지 태그는 values.yaml 커밋으로만 바뀌므로,
 #   새 태그 커밋 전에 해당 SHA의 CI image job(시크릿 차단·SBOM)이 green인지 사람이 확인한다(S5 패치 절차에 반영).
 
+### 2-6. 7~10차 run — P3 기록·교차 검토·AIOps 커밋 (공개 REST API 조회, 2026-12-11 00:11 KST)
+7차 run 48557699204 — 커밋 43368f7 (13:34:00Z) → success (13:34:57Z 종료)
+8차 run 48559878934 — 커밋 860512b (13:45:47Z) → success (13:47:04Z 종료)
+9차 run 48564755401 — 커밋 351f780 (14:11:13Z) → success (14:12:26Z 종료)   JOB 3개 success
+10차 run 48573124772 — 커밋 9ffefec (14:52:24Z) → success (14:53:48Z 종료)   secrets 14:52:27~14:52:39 · iac 14:52:27~14:52:54 · image 14:52:57~14:53:48
+# 4차 이후 7회 연속 success(실패 0). 1~3차 실패는 2-1~2-3 참고.
+
 ## 3. Argo CD 설치 (chart argo/argo-cd 10.2.2 = v3.4.6, k8s/argocd/values.yaml)
 # 설치 전 노드 메모리(2026-12-10 21:23 KST): worker-1(core-ops) 66% · worker-2(workload) 24% · control 54% → 85% 미만이라 core 모드가 아닌 전체 모드
 # 설치 전 로컬 렌더링 확인(helm template): Deployment 4(applicationset replicas 0)·StatefulSet 1·사전 훅 Job(redis 비밀번호 생성) 모두 nodeSelector role=core-ops

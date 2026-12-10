@@ -21,7 +21,7 @@ applicationSet:
 
 configs:
   cm:
-    # Git 폴링 주기(기본값 그대로 명시): 120초 + 최대 60초 지터. 시연 중에는 refresh 어노테이션으로 즉시 반영한다.
+    # Git 폴링 주기(기본값 그대로 명시): 120초 + 최대 60초 지터. P3 시연은 refresh 없이 폴링만으로 반영됐다(32·103초, evidence/P3-cicd-argocd.txt 5절).
     timeout.reconciliation: 120s
     timeout.reconciliation.jitter: 60s
     # 로컬 admin만 쓴다. UI 터미널(exec)은 끈 상태 유지

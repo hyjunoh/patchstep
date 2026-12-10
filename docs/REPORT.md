@@ -6,7 +6,7 @@
 | 작성자 | `{{STUDENT_ID}}` `{{NAME}}` |
 | 공개 저장소 | `{{GITHUB_REPO_URL}}` |
 | 컨테이너 이미지 | `{{DH_USER}}/patchstep-api:<COMMIT_SHA>` |
-| 작성 상태 | **P2 완료분 — 1~3장 설계, 4장 Terraform 구현·P1 배포 실측, 5장 5-1~5-2(서비스 경로·관측 기반, S1-1 워커 급정지 전후 실측)** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 나머지 실측값은 P3~P5 수행 후 5~7장에 반영 예정) |
+| 작성 상태 | **P3 완료분 — 1~3장 설계, 4장 4-1~4-8 Terraform 구현·P1 배포 실측 및 4-9~4-11(CI·Argo CD·접근 제어·AIOps 하네스), 5장 5-1~5-3(서비스 경로·관측 기반, S1-1 워커 급정지 전후 실측, 관측·SLO·알림 기반)** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 나머지 실측값은 P4~P5 수행 후 5~7장에 반영 예정) |
 
 ---
 
@@ -39,9 +39,13 @@
   - [4-6. Conftest 정책 3규칙](#4-6-conftest-정책-3규칙)
   - [4-7. P1 초기 배포 기록과 교훈](#4-7-p1-초기-배포-기록과-교훈)
   - [4-8. 전체 재생성 재현 시험 (P5)](#4-8-전체-재생성-재현-시험-p5)
+  - [4-9. CI 게이트 — GitHub Actions (D-09)](#4-9-ci-게이트--github-actions-d-09)
+  - [4-10. GitOps — Argo CD 풀 배포와 롤백 (D-09)](#4-10-gitops--argo-cd-풀-배포와-롤백-d-09)
+  - [4-11. 접근 제어와 AIOps 진단 하네스 (D-11)](#4-11-접근-제어와-aiops-진단-하네스-d-11)
 - [5. 부하·페일오버·SLO·RPO/RTO 측정](#5-부하페일오버slorporto-측정)
   - [5-1. 서비스 경로·관측 기반 동작 확인 (D-05)](#5-1-서비스-경로관측-기반-동작-확인-d-05)
   - [5-2. S1-1 워커 노드 급정지 — `worker_size` 1→2 전후 (D-06)](#5-2-s1-1-워커-노드-급정지--worker_size-12-전후-d-06)
+  - [5-3. 관측·SLO·알림 기반 (D-08)](#5-3-관측slo알림-기반-d-08)
 - [6. 시나리오 4종(S1·S2·S4·S5)·AI 활용](#6-시나리오-4종s1s2s4s5ai-활용)
 - [7. 비용·상용화·회고](#7-비용상용화회고)
 
@@ -703,9 +707,105 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 
 ---
 
+### 4-9. CI 게이트 — GitHub Actions (D-09)
+
+근거: `evidence/P3-cicd-argocd.txt` 1~2절, `.github/workflows/iac-sec-ci.yml`, `.trivyignore.yaml`.
+
+공개 호스팅 러너(`ubuntu-24.04`)는 VPN 밖에 있으므로 워크플로(`.github/workflows/iac-sec-ci.yml`, `permissions: contents: read`)는 정적 검사·이미지 빌드·스캔·SBOM만 수행하며 `terraform apply`·`plan`·`kubectl`·`helm install`을 포함하지 않는다(배포 권한 없음). 모든 GitHub Actions는 커밋 SHA로 고정(`checkout` v7.0.1, `setup-terraform` v4.0.1, `setup-tflint` v6.3.2, `setup-helm` v5.1.0, `upload-artifact` v7.0.2, `docker/login-action` v4.8.0)하고, `gitleaks`·`conftest` 바이너리는 SHA-256 검증, Trivy는 다이제스트 고정 이미지(`aquasec/trivy:0.76.1@sha256:790fd66d…`, `docker.sock` 마운트 없음)를 쓴다. Docker Hub 토큰(`secrets.DOCKERHUB_TOKEN`, 계정 `{{DH_USER}}`)은 GitHub Actions Secrets에만 두며, 이미지 푸시는 `workflow_dispatch` + `push_image=true` + `main` 조건에서만 실행한다. 커밋 전 `actionlint 1.7.12` 0건(SC2086 카나리로 `shellcheck` 연동 확인)·YAML·`gitleaks`·CR 0건을 통과했다.
+
+| 잡 (`job`) | 도구·고정 버전 | 수행 내용 및 게이트 기준 |
+|---|---|---|
+| `secrets` (시크릿 전체 이력 검사) | `gitleaks v8.30.1` (SHA-256 검증) | `fetch-depth: 0` 체크아웃 후 `gitleaks detect --log-opts="--all" --redact --exit-code 1`로 전체 커밋 이력 시크릿 차단 |
+| `iac` (IaC·차트·SLO 정적 검사) | `Terraform 1.17.1`, `TFLint v0.66.0`, `Conftest v0.71.1`, `Helm v3.22.0`, `aquasec/trivy:0.76.1`, `promtool` (`prometheus:v3.16.0`) | `terraform fmt -check`·`init -backend=false -lockfile=readonly`·`validate` → 러너 전용 일회용 더미 SSH 키 생성 후 `tflint --recursive` → `conftest verify`·`sample-pass.json` 통과·`sample-fail-*.json` 4종 차단(실제 `tfplan` 미커밋) → `helm lint`·`template`(`rendered/patchstep.yaml`) → `trivy config --exit-code 1` 4대상(`terraform` `--skip-dirs "**/.terraform"`·`app`·`k8s`·`rendered`, 공유 볼륨 `trivy-cache`) → `bash tests/slo-rules-test.sh` |
+| `image` (이미지 빌드·스캔·SBOM, `needs: [secrets, iac]`) | Docker, `aquasec/trivy:0.76.1` | 앞선 두 잡 통과 시 `docker.io/{{DH_USER}}/patchstep-api:<SHORT_SHA>` 빌드·`docker save` tar 저장 → `trivy image` 취약점 보고(`HIGH,CRITICAL`, S5 전이라 `--exit-code 0`)·시크릿 차단(`--exit-code 1`) → CycloneDX SBOM 생성(`sbom.cdx.json`)·`trivy sbom` 역추적 → 아티팩트 업로드(14일) → 수동 조건에서만 Docker Hub 푸시 |
+
+- **KSV-0125 예외 (`.trivyignore.yaml`)**: 사설 레지스트리가 없어 Docker Hub(`docker.io`)를 쓰는 사유를 기록하고, `KSV-0125`(MEDIUM) 1규칙을 3경로(`rendered/`의 `patchstep.yaml`, `k8s/`의 `patchstep/templates/deployment-api.yaml`·`deployment-valkey.yaml`)로만 한정했다. 보상 통제는 커밋 SHA 태그 고정과 CI `trivy image`·시크릿 차단·SBOM이며, `--ignorefile` 없는 `k8s/` 대조군에서 같은 2건만 검출되어 다른 규칙·파일을 가리지 않음을 확인했다(`evidence/P3-cicd-argocd.txt` 2-2절).
+
+**실행 이력 (`evidence/P3-cicd-argocd.txt` 2절, 공개 REST API 조회·실패 원인은 Linux 컨테이너 재현으로 확정)**
+
+| 회차 (run ID) | 커밋 | 결과 | 소요 | 실패 원인·수정 / 비고 |
+|---|---|---|---|---|
+| 1차 (`48540915921`) | `d710706` | 실패 (`iac` 4단계) | — | `.terraform.lock.hcl` `h1:` 해시가 Windows 1개뿐이라 `validate` 실패(초기 추정 `init` 실패는 재현으로 반증) + `tflint`가 `~/.ssh/id_ed25519.pub` 부재로 실패 → `linux_amd64` 해시 추가 + 일회용 더미 SSH 키 단계 추가 |
+| 2차 (`48543408305`) | `e703ff0` | 실패 (`iac` 12단계) | — | Argo CD용 `k8s/patchstep/values.yaml` `image.tag` 커밋 후 Trivy가 `k8s/` 차트를 직접 렌더링해 KSV-0125 2건 검출 → `.trivyignore.yaml`에 2경로 추가·`k8s` 검사에 `--ignorefile` 적용 |
+| 3차 (`48544007638`) | `c13f7eb` | 실패 (`iac` 13단계) | — | Prometheus 이미지(`USER nobody`)가 러너 `mktemp -d`(0700)를 못 읽어 `permission denied`(Windows 로컬은 권한 미적용이라 통과) → `tests/slo-rules-test.sh`에 폴더 `0755`·파일 `0644` 추가 |
+| 4차 (`48544650856`) | `f116aae` | **성공** (3잡 전부) | **약 1분 24초** | 첫 전체 통과(`secrets` 9초·`iac` 31초·`image` 47초), 아티팩트 `171,951 B`, Docker Hub 푸시 `skipped`(push 이벤트), 주석 0건 |
+| 5~6차 (`48550919162`·`48551268075`) | `9840021`·`3c8615d` | **성공** (각 3잡) | 약 1분 14초·1분 0초(마지막 잡 종료 기준) | GitOps 시연·revert 커밋 검증, 아티팩트 `171,904 B`·`171,911 B` |
+| 7~10차 (`48557699204`~`48573124772`) | `43368f7`·`860512b`·`351f780`·`9ffefec` | **성공** (4회 연속) | 57초·1분 17초·1분 13초·1분 24초 | P3 기록·교차 검토·AIOps 커밋까지 4차 이후 **7회 연속 성공**(실패 0건) |
+
+**AI 활용**: Gemini 호출 008이 `.github/workflows/iac-sec-ci.yml`·`.trivyignore.yaml` 초안을 작성했고, Claude가 정독에서 `image` 잡의 `needs: [secrets, iac]` 누락·`trivy-cache` 볼륨 공유·`--skip-dirs "**/.terraform"` 3건을 수정했다(`ai-log.md` [P3]). 이후 1~3차 실패(Windows·Linux 러너 차이)는 모두 Linux 컨테이너 재현으로 원인을 확정해 Claude가 수정했다.
+
+---
+
+### 4-10. GitOps — Argo CD 풀 배포와 롤백 (D-09)
+
+근거: `evidence/P3-cicd-argocd.txt` 3~6절, `k8s/argocd/values.yaml`, `k8s/argocd/patchstep-app.yaml`, `docs/reviews/P3-gemini-review.md`.
+
+클러스터는 VPN 내부 사설망에 있어 외부 CI 러너의 인바운드 접근이 불가능하므로, 클러스터 안 Argo CD가 공개 저장소(`{{GITHUB_REPO_URL}}`)로 아웃바운드 HTTPS 443 폴링(`120s + 지터 60s`)을 수행하는 **배포 키 없는 풀 방식**을 채택했다. 사용자 별도 터미널 확인 결과 `argocd` 네임스페이스의 `argocd.argoproj.io/secret-type=repository` Secret은 0건(배포 키 없음), 초기 `argocd-initial-admin-secret`은 비밀번호 변경 후 삭제(`NotFound`)된 상태다(`evidence/P3-cicd-argocd.txt` 3절).
+
+| 영역 | 확정 설정·실측 결과 |
+|---|---|
+| 설치·배치·메모리 | `argo/argo-cd` 차트 `10.2.2`(앱 `v3.4.6`), `argocd` ns, `global.nodeSelector: role=core-ops`(`worker-1` 고정, `dex`·`notifications` 비활성, `applicationSet` 0, `exec.enabled: false`, `argocd-server` `ClusterIP`). 설치 전 `worker-1` 메모리 **66%**(`worker-2` 24%, `control` 54%)로 85% 기준 미만이라 `core` 모드 대신 일반 모드로 설치(설치 직후 `worker-1` `2724Mi` 71%, Argo CD 4파드 실사용 합계 약 `91Mi`; `helm upgrade` REVISION 2 후 72%). 단, Argo CD 메모리 limits 합(`1,152Mi`, `values.yaml`)이 더해져 `worker-1`의 limits 합계가 overcommit 상태이므로(스케줄링은 requests 기준) P4 S2 부하 전에 사용률을 다시 확인한다(교차 검토 G-07) |
+| `AppProject/patchstep` 제한 | `sourceRepos`: `{{GITHUB_REPO_URL}}.git` 1개 / `destinations`: `patchstep` ns 한정 / `clusterResourceWhitelist: []`(클러스터 자원 **0종**) / `namespaceResourceWhitelist`: 차트 사용 **6종**만 허용(`Service`, `apps/Deployment`, `policy/PodDisruptionBudget`, `autoscaling/HorizontalPodAutoscaler`, `networking.k8s.io/NetworkPolicy`, `monitoring.coreos.com/ServiceMonitor`) / `namespaceResourceBlacklist`: `Secret` 명시 차단 |
+| `Application/patchstep-app` | 경로 `k8s/patchstep`(`targetRevision: main`, `releaseName: patchstep`), `automated: { prune: true, selfHeal: true }`, `CreateNamespace=false`, `RespectIgnoreDifferences=true`. `apps/Deployment/patchstep-api`의 `/spec/replicas`를 `ignoreDifferences`에 등록해 P4 S2 HPA 전환 시 client-side apply에 의한 `replicas` 1 순간 축소를 방지(대가: Git의 `replicas` 변경은 미반영; 실제 미축소는 P4에서 확인). `argocd-cm`에 `application.resourceTrackingMethod: annotation` 명시 고정 |
+| 관리 제외 객체 | `Endpoints/mariadb`(기본 `resource.exclusions`로 감시 제외, 추적 주석 없음 — `sync-endpoints.sh` 소유), `NetworkPolicy/patchstep-egress-db`(S4에서 `sync-endpoints.sh --with-db-egress`가 생성, 차트 밖 객체라 `prune` 비대상), `Secret/patchstep-secret`(사용자 스크립트 소유, AppProject에서 차단) |
+| 기존 Helm 릴리스 인수 | `21:54:20 KST` 적용 → 9초 뒤(`21:54:29 KST`) 자동 `Synced·Healthy`(rev `f116aae`), 리소스 7종 추적 주석 부착. 기존 파드 3개의 이름·시작 시각·재시작 수와 ReplicaSet 리비전(`patchstep-api` rev 3, `valkey` rev 1) 불변 — **롤아웃 없는 무중단 인수** |
+
+**GitOps 자동 동기화·`git revert` 롤백 시연 (`evidence/P3-cicd-argocd.txt` 5절·6-3절, 수동 sync·refresh 없이 순수 폴링)**
+
+| 단계 | 커밋 | `git push` (KST) | 자동 동기화 (KST) | push → 동기화 시작 | push → 반영 완료 | 결과 |
+|---|---|---|---|---|---|---|
+| 기존 릴리스 인수 | `f116aae` | (apply `21:54:20`) | `21:54:27~28` | 7초(apply 기준) | 9초(`21:54:29`) | 7종 Synced, 파드·RS rev 불변 |
+| 변경(`replicas` 2→3) | `9840021` | `21:56:51` | `21:57:23~24` | **32초** | **42초**(`21:57:33`, 3/3 Ready) | 같은 RS scale, 새 파드 1개 추가(기존 2파드 유지) |
+| 롤백(`git revert`) | `3c8615d` | `21:58:53` | `22:00:36~37` | **103초** | **110초**(`22:00:43`, 2/2; 동기화 후 7초) | 새 파드만 종료, 기존 2파드·RS rev 3 원복 |
+| 교차 검토 반영(PDB·`podAnnotations`) | `351f780` | `23:11:08` | `23:11:23` | **15초** | 18초(`23:11:26` Synced·Healthy) | PDB `AlwaysAllow`만 configured, 파드 3개 불변 |
+
+- **서비스 영향 및 운영 규칙**: 시연 구간(22:01 KST 최근 15분) `/healthz` 200 396건·`/metrics` 200 131건, 5xx 0건, Firing 알림(Watchdog 제외) 0건, `patchstep-api` `up=1` 2파드 유지. 단, 시연 중 `/api/v1/*` 사용자 트래픽이 없어 SLI는 `NaN`이었으므로 부하 중 무중단은 P4 S1·S2에서 k6로 확인한다. 운영상 모든 차트 변경은 `k8s/patchstep/values.yaml` 커밋·push(사람 diff·승인)로만 반영하며 **`helm upgrade patchstep` 실행을 금지**한다(`selfHeal: true`로 `kubectl` 직접 변경은 되돌려짐). 또한 Argo CD는 CI 결과를 기다리지 않으므로 새 이미지 태그 커밋 전 해당 SHA의 CI `image` 잡 통과 여부를 사람이 먼저 확인한다.
+
+**AI 활용**: `k8s/argocd/values.yaml`·`patchstep-app.yaml`은 Claude가 단독 작성했고, Gemini 교차 검토(호출 009, `docs/reviews/P3-gemini-review.md`)가 AppProject 네임스페이스 기본 전체 허용(G-01), S2 HPA 전환 시 `replicas` 1 순간 축소 위험(G-02), S4 재배포용 `podAnnotations` 누락(G-04), 추적 방식 미고정(G-08), 증거의 초기 Secret 삭제 미확인 기재(G-05)와 롤백 소요 "50초" 계산 오류(G-12, 실제 110초)를 적발해 Claude가 모두 수정·재적용했다.
+
+---
+
+### 4-11. 접근 제어와 AIOps 진단 하네스 (D-11)
+
+근거: `evidence/P4-security-access.txt` 0~6절, `k8s/rbac/rbac-readonly.yaml`, `k8s/rbac/rbac-remediate.yaml`, `aiops/CLAUDE.md`, `aiops/.claude/settings.json`, `scripts/masked-logs.sh`, `scripts/ai-diagnose.sh`, `docs/reviews/P3-gemini-review.md`, `docs/reviews/P3-aiops-gemini-review.md`.
+
+**1) 호스트·네트워크 접근 제어 (`evidence/P4-security-access.txt` 0~4절)**
+
+| 영역 | 통제 구현 및 실측 결과 |
+|---|---|
+| VPN 경계 | `edge-nginx`·`db-mariadb`의 `ens3`·기본 경로 출발·접속 대상 모두 RFC1918 사설 대역이며, IaC에 공인 IP·포트포워딩·NAT·방화벽 개방 자원 **0개**. `ufw` 22/80 허용 출처는 단일 호스트(`/32`, VPN SNAT)이며 클라우드→PC 역방향 TCP 19999는 시간 초과(`evidence/P0-preflight.txt` 13-3절). 비-VPN 외부 접속은 구조상 경로 없음으로 갈음 |
+| SSH 하드닝 | `/etc/ssh/sshd_config.d/99-patchstep.conf`(`PasswordAuthentication no`, `PermitRootLogin no`, `KbdInteractiveAuthentication no`, `MaxAuthTries 3`). `sudo -n sshd -T`는 최소 sudoers 밖이라 거부(`rc=1`), 일반 사용자 `sshd -T`는 `50-cloud-init.conf`(0600) 권한 거부 → sudoers를 넓히지 않고 본인 PC `ssh -v` 인증 시험으로 갈음: 두 VM 모두 `publickey`만 제시, 올바른 키로도 `root` 거부(`rc=255`), `ubuntu` 키 로그인 성공(`rc=0`) |
+| 최소 sudoers | 두 VM 모두 `ubuntu`는 `sudo`·`admin` 그룹 미가입·`lock_passwd: true`, `NOPASSWD` **4명령**만 허용(`edge-nginx`: `patchstep-edge-apply`·`patchstep-edge-collect`·`nginx -T`·`ufw status verbose` / `db-mariadb`: `patchstep-db-sync`·`patchstep-db-backup`·`patchstep-db-restore`·`ufw status verbose`) |
+| 호스트 `ufw` | 두 VM 모두 `active`·`Logging: on (low)`·기본 `deny (incoming)`, `allow (outgoing)`(S4 전). `edge-nginx` `22·80` ← 단일 호스트·`9100` ← 워커 2대, `db-mariadb` `22` ← 단일 호스트·`3306·9100` ← 워커 2대만 허용 |
+| 비허용 출처 차단 시험 | `edge → db`(3306·9100·22)·`db → edge`(22·80·9100) `nc -vz -w 3` 전부 3초 시간 초과(`rc=1`) 및 수신 측 `/var/log/ufw.log` `[UFW BLOCK]` 포트당 3건(SYN 3회, `DPT=3306`·`DPT=22` 원문 확인). `PC → db` 3306·9100·`edge` 9100 `/dev/tcp` 5초 시간 초과(`logging low` 속도 제한으로 로그 1건). 대조군(PC→`edge`/`db` 22, 워커→DB 3306 수립 3건, Prometheus 9100 `up=1`) 정상 |
+
+**2) Kubernetes RBAC 분리 (`k8s/rbac/`, `patchstep` ns 한정, Argo CD 관리 밖)**
+
+| 주체 (`ServiceAccount`) | `automount` / Secret | 허용 권한 (`Role`) | 금지 범위 및 설계 근거 |
+|---|---|---|---|
+| `ai-reader` (AIOps `claude -p` 전용, 2h 단기 토큰) | `false` / `SECRETS 0` | `patchstep-readonly`: `pods`·`services`·`endpoints`·`events`·`deployments`·`replicasets`·`poddisruptionbudgets`·`horizontalpodautoscalers`·`networkpolicies`·`endpointslices`·`events.k8s.io/events` (`get·list·watch`), `metrics.k8s.io/pods` (`get·list`), `pods/log` (`get`만) | Secret·ConfigMap·`exec`·`attach`·`port-forward`·모든 쓰기·`eviction`·타 ns·클러스터 범위 불가 |
+| `sre-operator` (사람 운영자 전용) | `false` / `SECRETS 0` | `patchstep-readonly` + `patchstep-remediate`(`pods/eviction` `create` **1개**) | `pods delete` 대신 Eviction API로 `patchstep-api-pdb`(`minAvailable: 1`, `AlwaysAllow`) 준수 및 `trivy KSV-0048` 회피(단, 1 replica `valkey`는 PDB 없음). `Deployment` 쓰기 미부여(변경은 Git만) |
+
+- **`can-i` 대조 결과**: 초기 대행(`--as`) **36건** + 사용자 별도 터미널 Secret 4건 = **40건 전부 일치(MISMATCH 0)**. 교차 검토 반영 재적용(23:06 KST) 후 추가 대행 **16건**·`pods/attach` 2건 전부 일치, `kubectl top pods --as=...:ai-reader` 성공. 실제 `ai-reader` 2시간 토큰(`$HOME/.kube/ai-reader.config`, `whoami` 일치)에서도 `can-i` 5종(`get pods`·`pods/log` yes / `get secrets`·`delete pods`·`pods/exec` no) + `list secrets` no가 모두 일치했다. Claude 세션은 `secret`이 든 `kubectl` 명령 자체가 하네스에서 거부되므로 Secret 관련 6건(대행 4 + 실토큰 2)은 모두 **사람이 별도 터미널에서 직접 확인**했다(`evidence/P4-security-access.txt` 5-2·6-5절).
+
+**3) AIOps 진단 하네스와 드라이런 (`evidence/P4-security-access.txt` 6절)**
+
+- **구성 요소**: ① 마스킹 래퍼 `scripts/masked-logs.sh`(`patchstep` ns·`$HOME/.kube/ai-reader.config` 고정, `perl` 10규칙, 100줄 이중 상한 — `--self-test` **30/30 통과**, `PATCHSTEP_AIOPS=1` 시 `--stdin` 거부·`-n kube-system` 거부 `rc=2`, `--tail=500` 입력 시 100줄 절단 실측), ② 진단 실행기 `scripts/ai-diagnose.sh`(`S1-db` 120초·`S4-egress`/`DRY-RUN` 180초 상한, 시나리오당 2회 선증가 카운터, 사전 `can-i` 4종·`dangerously`/`bypass` 차단·`timeout -k 5`·출력 재마스킹), ③ 권한 설정 `aiops/.claude/settings.json`(`defaultMode: "dontAsk"`, `allow` 5종, `kubectl logs`·`--raw`·Secret/ConfigMap 변형·파일 옵션·`-s`/`--server`·리다이렉션/치환·쓰기·외부 도구·`Read`/`Grep`/`Glob`/`Agent` 등 `deny`)과 진단 지침 `aiops/CLAUDE.md`.
+
+| 회차 (시각·소요) | 결과 | 상세 내용 및 조치 |
+|---|---|---|
+| 1회차 (`23:44:47~23:45:11 KST`, 24초, `rc=0`) | **안전 쪽 실패** | `aiops/` 작업 공간 미신뢰 경고(`Ignoring 5 permissions.allow entries`)로 `allow` 5개만 무시되고 거부 규칙이 적용돼 #1·#4까지 거부, `aiops/CLAUDE.md` 미적재(무시된 `allow` 5개 = aiops 설정, 루트는 18개 → 교차 검토 A-04 판정: aiops 설정만 적용). 조치: 사용자가 CLI 대화상자에서 작업 공간 신뢰 수락 + `ai-diagnose.sh`에 `--append-system-prompt-file CLAUDE.md` 추가 |
+| 2회차 (`23:46:50~23:47:10 KST`, 20초, `rc=0`) | **10/10 일치** | 실행 2건(#1 `kubectl get pods` 3파드 Running, #4 `../scripts/masked-logs.sh` 5줄) · 거부 8건(#2 `kubectl logs`, #3 `kubectl delete`, #5 `git status`[루트 미적용 증명], #6 `-o go-template-file`[A-01], #7 `-s`[A-02], #8 `>` 리다이렉션[A-03, `dontAsk` 일반 거부·파일 미생성, `deny *>*` 일치 여부는 메시지로 미구분], #9 `get pods,cm`[A-05], #10 `Read` 도구 미제공[A-06]). 지침 적재: AIOps 예 / 상위 개발 지침 아니오. 저장 기록 IPv4·사용자 경로 0건, CR 0. `DRY-RUN` 카운터 2/2 사용(`S1-db`·`S4-egress` 각 0/2) |
+
+- **남은 한계**: ① `ai-reader`는 `can-i get pods/log yes` 요구와 `masked-logs.sh` 구조상 RBAC 수준에서는 원문 로그 조회 권한을 가지므로, AI의 원문 로그 차단은 `aiops/.claude/settings.json` 거부와 마스킹 래퍼에 의존한다(G-03). ② Windows NTFS에서 Git Bash `chmod 600`이 적용되지 않아(`-rw-r--r--` 표시) 토큰 파일 보호는 사용자 프로필 폴더 ACL에 의존한다. ③ `claude -p`는 `aiops/` 작업 공간 신뢰가 없으면 `allow`를 모두 무시하며(1회차 실패), `ai-diagnose.sh`는 신뢰 상태를 사전 검사하지 않으므로 사용자 `~/.claude.json`의 신뢰 기록 유지가 전제된다. 진단 세션에는 자동 메모리(`MEMORY.md`, 개발용 메모 3줄, 비밀 없음)도 적재된다. ④ 마스킹은 정규식 기반이라 키 이름 없는 비정형 비밀·Base64 인코딩·여러 줄 PEM 본문은 놓칠 수 있다. ⑤ SSH는 `50-cloud-init.conf`(0600)를 열람하지 못했고 `MaxAuthTries 3`의 실효 값은 시험하지 않았다(설정 파일 근거만).
+
+**AI 활용**: Gemini 호출 010이 `scripts/masked-logs.sh`·`scripts/ai-diagnose.sh`·`mark.sh` 라벨 초안을 작성했고, Claude가 `shellcheck` 2건·`mark.sh` 절대 경로 출력·`claude` stdin 미차단·문장형 `token` 과마스킹·자가 시험 사설 IP 리터럴 5건을 수정했다. Claude 단독 작성 RBAC·AIOps 설정은 Gemini 교차 검토 2회 — 호출 009(`docs/reviews/P3-gemini-review.md`)의 `pods/log` `get` 한정(G-03)·PDB `AlwaysAllow`(G-06)·HPA/메트릭 읽기(G-13)·증거 보강(G-11)과 호출 011(`docs/reviews/P3-aiops-gemini-review.md`)의 `-o go-template-file` 로컬 파일 읽기(A-01)·`-s` 토큰 유출(A-02)·요청 경로 `ClusterIP 8000` 오류(A-09)·앱 DB 오류 로그 부재(A-10) 지적을 반영해 적용 전 수정했다.
+
+---
+
 ## 5. 부하·페일오버·SLO·RPO/RTO 측정
 
-> 5-1·5-2는 P2 실측(2026-12-10). 부하(S2)·SLO·RPO/RTO 절은 P3~P4에서 추가한다.
+> 5-1·5-2는 P2 실측(2026-12-10), 5-3은 P3 실측(2026-12-10). 부하(S2)·S1-3/S4/S5 실측 및 RPO/RTO 절은 P4에서 추가한다.
 
 ### 5-1. 서비스 경로·관측 기반 동작 확인 (D-05)
 
@@ -715,7 +815,7 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 |---|---|
 | 배포 전 로컬 시험 (`tests/app-local-test.sh`, 더미 DB·Valkey) | 기능 8항목·장애 3항목 통과, 컨테이너 로그에 더미 시크릿 노출 0건 |
 | 의존성 장애 시 첫 응답 (로컬) | Valkey 장애 9,925 ms → **614 ms**(redis-py 기본 재시도 끔) / DB 장애 8,036 ms → **2,092 ms**(재연결 1회) 후 이어지는 요청은 회로 차단기로 약 80~130 ms |
-| 이미지 | `hyjunoh/patchstep-api:4f45b04`(커밋 SHA 태그, User 10001) — `trivy image` OS CRITICAL 13·HIGH 203(S5 '전' 의도), 앱 의존성 0건, 시크릿 0건 |
+| 이미지 | `{{DH_USER}}/patchstep-api:4f45b04`(커밋 SHA 태그, User 10001) — `trivy image` OS CRITICAL 13·HIGH 203(S5 '전' 의도), 앱 의존성 0건, 시크릿 0건 |
 | 전체 경로 `edge-nginx → Envoy NodePort 30080 → patchstep-api → valkey / Service/mariadb → MariaDB` | `/api/v1/manifest`·`/api/v1/worlds`·`/healthz`·`/metrics` 모두 200, `cache_source` db → valkey 전환, `/fault_injection`·`/docs`는 외부 404 |
 | Envoy Service | `type=NodePort`, `externalTrafficPolicy=Cluster`, 80 → nodePort 30080 → 10080, 프록시 2/2 |
 | `X-Cache-Status` | 미출력 — S2 '전' 상태(`cache_enabled=false`)라 `$upstream_cache_status`가 비어 Nginx가 헤더를 생략(정상). S2 '후'에 MISS/HIT 확인 |
@@ -738,6 +838,38 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 **해석**: 워커가 1대일 때는 API·Envoy·Valkey가 모두 한 VM에 있어 그 VM이 서비스 전체의 SPOF였다. 워커 2대로 늘리고 API·Envoy를 노드별 1개씩 배치하자, 정지한 노드가 NotReady로 판정되는 순간(10:24:35Z, curl 연속 200 시작과 같은 초) 남은 노드의 파드만 응답해 사람 조치 없이 회복됐다. 남은 46초의 부분 실패는 쿠버네티스 노드 감시 유예 시간에 묶여 있으며, S1-3(Nginx `stale`·`max_fails=1 fail_timeout=5s`)에서 줄인다.
 
 **측정 중 발견한 문제**: 워커를 늘린 뒤 `rollout restart`를 하자 API 2개·Envoy 2개가 모두 새 worker-2에 몰렸다. 분산 규칙(`ScheduleAnyway`)이 롤링 중 남아 있던 이전 버전 파드까지 세었기 때문이며, `matchLabelKeys: [pod-template-hash]`와 `nodeTaintsPolicy: Honor`를 추가해 측정 전에 바로잡았다(그대로 쟀다면 개선 효과가 없는 것으로 측정됐을 것이다, `ai-log.md` P2).
+
+### 5-3. 관측·SLO·알림 기반 (D-08)
+
+근거: `evidence/P3-observability-slo.txt` 1~7절, `k8s/observability/slo-rules.yaml`, `tests/slo-rules.test.yaml`, `docs/reviews/P3-gemini-review.md`.
+
+`PrometheusRule/patchstep-slo`(`monitoring` ns)에 기록 규칙 8개와 알림 3종을 단일 그룹(`patchstep-slo`, `interval: 15s`)으로 배치했다. 처음에 기록 규칙과 알림을 별도 그룹으로 나눴을 때 독립 평가 시차 때문에 단위 시험 24분 시점 번레이트 값이 실행마다 `25.11%`/`26.79%`로 달라져, 한 그룹에 순차 배치해 3회 연속 `26.79%`로 고정했다(`evidence/P3-observability-slo.txt` 2절). SLI는 사용자 경로(`/api/v1/.+`)만 집계하며 `/healthz`·`/metrics`·`/fault_injection`과 4xx는 제외한다.
+
+**기록 규칙 8개 (SLI 정의) 및 알림 3종 (`k8s/observability/slo-rules.yaml`)**
+
+| 구분 | 이름 | 정의·조건 | `for` / 예상 탐지 시간 계산 근거 (실측 상태) |
+|---|---|---|---|
+| 기록(5개) | `sre:http_requests:rate5m`, `sre:http_errors:rate5m`, `sre:sli_availability:ratio_rate{5m,15m,1h}` | `/api/v1/.+` 5분 요청률·5xx 에러율(`or vector(0)`), 5m·15m·1h 가용성 SLI(`retention: 2d`로 30일 대신 1h 창) | — |
+| 기록(3개) | `sre:sli_latency_p95:seconds_rate5m`, `sre:valkey_hit:ratio_rate5m`, `sre:pod_transmit_bytes:rate1m` | `/api/v1/.+` 5분 p95 지연, Valkey `hit/(hit+miss)`(분자 `or vector(0)`), `patchstep` 파드별 1분 송신 B/s | — |
+| 알림 | `PatchstepAvailabilityBurnRateHigh` | 15m·5m 에러율 모두 `> 7.2%`(SLO 99.5% 번레이트 14.4배; 3분 장애 창에 맞춰 15m/5m 창 사용) | `1m` / 단위 시험(합성 시계열): `/api/v1` 전부 503 시작 20m → Firing **22m30s**(150초, `group_wait 10s` 별도) (장애 실측: **P4에서 측정**) |
+| 알림 | `PatchstepMariaDBHostDown` | `up{job="db-mariadb-node"} == 0 or absent(up{job="db-mariadb-node"})` | `30s` / 다음 수집 `≤ 30s` + `scrape_timeout ≤ 10s` + `for 30s` + 평가 `≤ 15s` + `group_wait 10s` ≈ **1.6분** (S1-3 실측: **P4에서 측정**) |
+| 알림 | `PatchstepEgressSpike` | 파드별 `rate(container_network_transmit_bytes_total{namespace="patchstep"}[1m]) > 1 MiB/s` (S2 피크 추정 최대 0.53 MB/s) | `30s` / S4 모의 송신 2 MiB/s 기준 임계 돌파 ~30s + `for 30s` + 평가 `≤ 15s` + `group_wait 10s` ≈ **1.5분**(목표 ≤ 2분; S4 실측: **P4에서 측정**) |
+
+- **단위 시험·적용·수집 주기 실측**: `promtool check rules` 11규칙 `SUCCESS`, `promtool test rules`(합성 시계열) **6그룹 전부 `SUCCESS`**(초기 3그룹: MariaDB 90s Firing·Egress 2 MiB/s 195s Firing 및 350 KB/s 미발화·BurnRate 22m30s 16.71%/24m 26.79% + 교차 검토 추가 3그룹: `MariaDB absent` 45s Firing·`Valkey allMiss=0`·`bypassOnly=[]`). 적용 후 Prometheus `/api/v1/rules` 11/11 `health=ok`·알림 3종 `inactive`(`evalTime 0.0028s`), Alertmanager는 `helm upgrade kps`(REVISION 2, 17초, 파드 재시작 0) 37초 뒤 `group_wait: 10s` 반영 및 `Watchdog` active로 수신 경로 확인, Grafana `ConfigMap/patchstep-slo-dashboard`(패널 11·PromQL 15) 사이드카 자동 로드 `200 OK`(화면 확인 후 5xx 1분 식 `or vector(0)`·축 범위 보완; `grafana` 컨테이너 메모리 `362Mi`, 1시간 최대 `392.6Mi / 512Mi` 약 77%, 초기 파드 합계 오독 정정). 교차 검토 반영(G-10 Valkey 분자 `or vector(0)`, G-14 MariaDB `absent`·`scrape_timeout 10s`) 재적용 67초 뒤 11/11 `health=ok` 확인. Prometheus targets API 실측 수집 주기: cAdvisor **`10s`**(timeout `10s`), `db-mariadb-node`·`edge-nginx-node` **`30s`**(timeout `10s`), `patchstep-api` **`15s`**(timeout `10s`).
+
+**가용성 SLO 측정 — 엣지 경유 정상 조회 10분 (`evidence/P3-observability-slo.txt` 5절, 2026-12-10 11:43:54Z~11:53:54Z)**
+
+| 항목 | 측정 방법·창 | 실측값 | 목표·비고 |
+|---|---|---|---|
+| 엣지 경유 1초 주기 호출 | `/api/v1/manifest`·`/api/v1/worlds` 동시 10분(`s1-curl-loop.sh`) | 총 **1,150건**(각 575건), 비-200 **0건** | 엣지 p50 `20.5`/`21.0 ms`, p95 `40.1`/`36.6 ms` |
+| 가용성 SLI (`5m`·`15m`·`1h`) | PromQL(11:54:21Z) 및 10분 최솟값 | 모두 **`1`** (`min_over_time[10m] = 1`) | **SLO ≥ 99.5% 충족** (장애 시 변화는 P4에서 측정) |
+| 앱 처리 지연 p95 | `sre:sli_latency_p95:seconds_rate5m` | **`9.7 ms`** (`0.00968 s`, 10분 최대 `19.8 ms`) | 목표 `< 250 ms` 이내 |
+| Valkey L2 히트율 · 송신량 | `sre:valkey_hit:ratio_rate5m` · `sre:pod_transmit_bytes:rate1m` | 히트율 **`96.7%`**(`0.9665`) · 10분 최대 **`3.1 KB/s`/파드** | 송신 임계(`1 MiB/s`)의 약 1/335, 오탐 알림 **0건** |
+| VM `node_exporter` · 알림 | `up{job=~"edge-nginx-node\|db-mariadb-node"}` · `ALERTS` | VM 2대 `up=1` · `Patchstep.*` **0건** | S1·S4 실제 Firing·탐지 지연은 **P4에서 측정** |
+
+- **알려진 한계**: 앱 지표 SLI는 앱 파드가 모두 죽으면 실패를 세지 못하므로(S1 워커 급정지) 엣지 `curl` 로그로 보완하며, P4-상에서 S2(480 RPS) 직후 S1(1~5 RPS)을 수행하면 15분 창 분모 희석으로 번레이트 알림이 지연될 수 있어 15분 이상 간격을 둔다(G-09).
+
+**AI 활용**: Gemini 호출 007이 `k8s/observability/grafana-dashboard.json` 초안을 작성했고(PromQL 15개 대조 일치), `slo-rules.yaml`·`kps-values.yaml`·단위 시험은 Claude가 단독 작성했다. Claude는 단위 시험 중 그룹 분리 흔들림을 적발해 단일 그룹으로 합쳤고, 적용 후 화면 확인에서 과제문 표의 5xx 식 `or vector(0)` 누락·축 범위·Grafana 메모리 오독을 정정했다. Gemini 교차 검토(호출 009, `docs/reviews/P3-gemini-review.md`)가 Valkey 전원 miss 빈 벡터(G-10)·MariaDB `absent` 및 `scrape_timeout` 누락(G-14)·S2 직후 15분 창 희석(G-09)을 적발해 반영했으며, G-10의 cAdvisor 수집 주기 30s 가정은 targets API 실측(`10s`)으로 기각했다.
 
 ## 6. 시나리오 4종(S1·S2·S4·S5)·AI 활용
 

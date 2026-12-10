@@ -9,6 +9,7 @@
 - 지나간 컷 이력:
   - 컷 1: 2026-12-10 17:08 KST 정지·보고(마감까지 약 90.9시간, 남은 단계 P2~P7) → 사용자 결정(17:10 KST): **전부 유지**(AIOps·비상 1~5 발동 없음, 비상 5 미발동 = S1 워커 1→2 급정지 전후 실측 수행) → P2 착수
   - 컷 2: 2026-12-10 20:21 KST 정지·보고(마감까지 약 87.7시간, 남은 단계 P3~P7, P2 커밋 a484ec5 push) → 사용자 결정(20:26 KST): **전부 유지**(AIOps S1·S4 하네스 준비·비상 3번 CI·비상 4번 Argo CD 모두 수행, 비상 1~2도 미발동) → P3는 새 세션에서 착수
+  - 컷 3(전반): 2026-12-11 00:18 KST 고정 한 줄 알림(마감까지 약 83시간 41분, 남은 단계 P4~P7) — 시간 압박 미선언이라 정지 없이 P4-상 진행
 
 ## 사용자 추가 결정 (2026-12-10 13:30 KST, `docs/EXECUTION_PROMPT.md`보다 우선)
 1. **Conftest `deny_open_cidr`**: 정제된 실제 plan(`resource_changes`·`planned_values`만)에는 `ufw` 허용 CIDR이 `user_data`/`variables`에만 있어 읽을 값이 없다. → P1에서 허용 CIDR을 **비민감 변수로 노출**(예: `terraform_data.edge_config_apply`의 `input`에 `allowed_admin_cidrs`·`allowed_db_cidrs` 목록)해 실제 plan에서 검사한다. 노출이 불가하면 리포트(4장)·`evidence/P1-iac-gates.txt`에 **"`deny_open_cidr`는 합성 fixture로만 시험"**이라고 명시한다.
@@ -27,7 +28,7 @@
 - [x] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — 2026-12-10 14:30 KST 종료, 증거 커밋 41550bf push
 - [x] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) — 2026-12-10 17:05 KST 종료, 커밋 aa6b569 push → ★ 컷 1(항상 정지) 보고·대기
 - [x] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) — 2026-12-10 20:21 KST 종료, 커밋 4f45b04·a484ec5 push → ★ 컷 2(항상 정지) 보고 → 전부 유지
-- [ ] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) → ★ 컷 3 전반(조건부)
+- [x] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) — 2026-12-11 00:18 KST 종료, 커밋 351f780·9ffefec·⑥ 기록 커밋 push → ★ 컷 3 전반(조건부) 한 줄 알림 → 진행
 - [ ] P4-상 S2 + S1 잔여·AIOps (D-10, D-07) → ★ 컷 3 후반(조건부)
 - [ ] P4-하 S4 + S5 (D-12, D-13)
 - [ ] P5 전체 destroy→apply·포스트모템·FinOps (D-04, D-14, D-15)
@@ -83,15 +84,15 @@
   → CI 1차 run 48540915921 **failure**(`secrets` 통과, `iac` Terraform 단계 실패) → Linux 컨테이너 재현: lock `h1:` Windows만 → `validate` 실패, tflint는 기본 키 경로 `file()` 실패 → lock linux 해시 추가·CI 더미 키 단계 → 사본에서 전 단계 rc=0 → [x] 사람 diff → [x] 2차 커밋 e703ff0 push(21:13 KST) → CI 2차 run 48543408305 **failure**(Terraform·tflint·conftest·Helm 통과, trivy `k8s/`에서 KSV-0125 2건 — values 태그 커밋으로 trivy가 차트를 직접 렌더링) → `.trivyignore.yaml` 경로 2개 추가·`k8s` 검사 `--ignorefile` → 사본 재생 trivy 4단계 rc=0 → [x] 사람 diff → [x] 3차 커밋 c13f7eb push(21:17 KST) → CI 3차 run 48544007638 **failure**(1~12단계 통과, 13단계 promtool: 이미지 USER nobody가 mktemp 0700 폴더 읽기 불가 — 볼륨으로 재현) → 스크립트 `chmod 0755`/`0644` → [x] 사람 diff → [x] 4차 커밋 f116aae push(21:21 KST) → [x] CI 4차 run 48544650856 **success**(3 job 전부, `image` job 첫 통과·아티팩트 `patchstep-api-f116aae-scan` 172 KB·Docker Hub 푸시 단계는 push 이벤트라 skipped, 주석 0) · 5차(9840021)·6차(3c8615d) run도 success
   · 대시보드 보완(사용자 화면 확인): 5xx 1분 식 `or vector(0)`·임계선 축 범위 → [x] 사람 diff → [x] ConfigMap 재적용(21:13 KST)
 - [x] ③ Argo CD 10.2.2(v3.4.6): 설치 전 worker-1 66% → 85% 미만이라 전체 모드(dex·notifications 끔, applicationset replicas 0), 로컬 렌더링으로 전 워크로드 `role=core-ops` 확인 → [x] 글 승인 → `helm install argocd`(21:25:52~21:26:38 KST, rc=0, 파드 4 Running + 훅 Job Completed, worker-1 71%, Argo CD 합계 약 91Mi) → `argocd-cm` 기본 exclusions에 Endpoints·EndpointSlice 확인 → 사용자: 초기 admin 비밀번호 별도 터미널 처리 → [x] 글 승인 → `kubectl apply -f k8s/argocd/patchstep-app.yaml`(21:54:20) → 9초 뒤 Synced·Healthy(자동, rev f116aae), 7종 추적 주석·`Endpoints/mariadb` 주석 없음, 파드·ReplicaSet rev 그대로(롤아웃 없음) → [x] 시연 커밋 9840021(replicas 2→3, 사람 diff·승인) push 21:56:51 → 32초 뒤 자동 동기화, 42초에 3/3(같은 ReplicaSet scale) → [x] `git revert` 3c8615d(사람 diff·승인) push 21:58:53 → 103초 뒤 자동 동기화, 2/2(새 파드만 종료) · 시연 중 5xx 0·알림 0(사용자 API 트래픽 없음 → SLI NaN) → `evidence/P3-cicd-argocd.txt` §3~§5 (D-09)
-- [x] ④ 접근 제어·RBAC (D-11, 22:38~22:43 KST): 두 VM SSH 수집 — publickey만 제시·root 키 수락 후 거부·sudoers NOPASSWD 4개(sudo·admin 그룹 없음)·ufw 기본 deny+로그 low / `sudo sshd -T`는 최소 sudoers 밖이라 거부, 일반 사용자 `sshd -T`는 `50-cloud-init.conf`(0600) 읽기 불가 → 외부 인증 시험으로 갈음 / `nc -vz` edge→DB·DB→edge·PC→DB·PC→edge 9100 전부 시간 초과 + 수신 측 `[UFW BLOCK]` 포트당 3건, 대조군(22·워커→DB 3306·node_exporter up) 정상 → `k8s/rbac/rbac-readonly.yaml`(`ai-reader` 읽기)·`rbac-remediate.yaml`(`sre-operator` 읽기+`pods/eviction`; 첫 초안 pods delete는 trivy KSV-0048 → eviction) → 사람 diff·글 승인 → apply(22:41:44) → `can-i` 대행 36항목 + Secret 4항목(사용자 터미널) 전부 일치 → `evidence/P4-security-access.txt`
+- [x] ④ 접근 제어·RBAC (D-11, 22:38~22:43 KST): 두 VM SSH 수집 — publickey만 제시·root 키 수락 후 거부·sudoers NOPASSWD 4개(sudo·admin 그룹 없음)·ufw 기본 deny+로그 low / `sudo sshd -T`는 최소 sudoers 밖이라 거부, 일반 사용자 `sshd -T`는 `50-cloud-init.conf`(0600) 읽기 불가 → 외부 인증 시험으로 갈음 / `nc -vz` edge→DB·DB→edge·PC→DB·PC→edge 9100 전부 시간 초과 + 수신 측 `[UFW BLOCK]`(edge↔DB는 포트당 3건, PC 출처는 `logging low` 속도 제한으로 1건 — 증거 4-3절), 대조군(22·워커→DB 3306·node_exporter up) 정상 → `k8s/rbac/rbac-readonly.yaml`(`ai-reader` 읽기)·`rbac-remediate.yaml`(`sre-operator` 읽기+`pods/eviction`; 첫 초안 pods delete는 trivy KSV-0048 → eviction) → 사람 diff·글 승인 → apply(22:41:44) → `can-i` 대행 36항목 + Secret 4항목(사용자 터미널) 전부 일치 → `evidence/P4-security-access.txt`
 - [x] ④+ Gemini 교차 검토(009, 22:47~22:54 KST, `docs/reviews/P3-gemini-review.md`): Claude 단독 P3 산출물 대상 지적 14건 → Claude 확인 채택 9·부분 채택 5·전체 기각 0 → 수정 초안(AppProject whitelist·replicas ignoreDifferences+RespectIgnoreDifferences·PDB AlwaysAllow·podAnnotations·추적 방식 고정·RBAC pods/log get·HPA·metrics 읽기·valkey `or vector(0)`·MariaDB `absent`+시험 2그룹·증거 정정/보강) → promtool 6그룹·helm lint·렌더링 비교(기본값은 PDB 한 줄만)·trivy rc=0 → [x] 사람 diff → [x] 적용 4건(RBAC 23:06:18·patchstep-app 23:06:30·`helm upgrade argocd` REVISION 2 23:07:20·PrometheusRule 23:08:38, 각 읽기 확인) → [x] 커밋 351f780 push(23:11:08) → 15초 뒤 자동 동기화(PDB만 configured, 파드 불변)
 - [x] ⑤ AIOps 하네스(결정 7 분담): Gemini 010 초안(`scripts/masked-logs.sh`·`scripts/ai-diagnose.sh`·`mark.sh` 라벨 4개) → Claude 정적 검사·수정 4건 / Claude 작성 `aiops/CLAUDE.md`·`aiops/.claude/settings.json`·`make-ai-reader-config.sh`(NS·클러스터 이름 patchstep, 출력 IP·홈 경로 가림)·`.gitignore` 예외 정리 → Gemini 011 교차 검토 14건(채택 9·부분 3·드라이런 판정 1·보류 1, A-01 go-template-file 로컬 파일 읽기·A-02 `-s` 토큰 유출 실결함) → 사람 diff → 자가 시험 30/30·가드 rc=2 ×2 → 토큰 2h(23:44)·can-i 4종 일치·whoami ai-reader → 실제 로그 마스킹·100줄 상한 → DRY-RUN 1/2 안전 쪽 실패(작업 공간 미신뢰로 allow 무시) → 사용자 신뢰 수락·`--append-system-prompt-file CLAUDE.md`(사람 diff) → DRY-RUN 2/2 기대값 10/10 일치(23:47). `evidence/P4-security-access.txt` 6절. `get secrets`·`list secrets`(ai-reader 토큰)는 사용자 터미널 확인 no·no(23:52) → can-i 5종 전부 일치
-- [ ] ⑥ REPORT 4·5장 일부·커밋 → 컷 3(전반) 한 줄 알림
+- [x] ⑥ REPORT 4-9(CI)·4-10(Argo CD)·4-11(접근 제어·AIOps)·5-3(관측·SLO·알림): Gemini 012 초안(291초, `--out` 밖 변경 0) → Claude 증거 대조·수정 4건(Argo CD limits 문장, 번레이트 탐지 시간 → 단위 시험 실측값, 한계 목록 분리, 5-1 Docker Hub 계정 자리표시자) + Gemini가 찾은 불일치 3건 원본 정정(PROGRESS `.trivyignore` 범위·UFW 로그 건수, `k8s/argocd/values.yaml` refresh 주석) → CI 7~10차 증거 2-6절 → `masked-logs.sh` 실행 비트 → trivy·gitleaks → [ ] 사람 diff → 커밋·push 승인 → 컷 3(전반) 한 줄 알림
 
 ## 열린 문제
 - ~~`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴~~ → 해결: 사용자 추가 결정 5(이름 `scripts/make-ai-reader-config.sh`). `.gitignore`의 `!scripts/make-kubeconfig.sh` 예외 삭제(새 이름은 패턴 비해당, `git check-ignore` 확인).
 - 엣지 80 허용: k6 Job(클러스터 안)은 워커 노드 IP로 edge에 도착 → P4 전 `http_allowed_cidrs` 또는 워커 IP 80 허용 필요(미반영).
-- ~~P3 CI 게이트: 차트 렌더링 trivy KSV-0125~~ → `.trivyignore.yaml`(id+paths `patchstep.yaml` 한정, 사유 기록)로 CI `rendered/` 검사에만 예외.
+- ~~P3 CI 게이트: 차트 렌더링 trivy KSV-0125~~ → `.trivyignore.yaml`(KSV-0125 1규칙, paths 3개: `rendered/`의 `patchstep.yaml` + CI 2차 실패 뒤 추가한 `k8s/`의 두 템플릿, 사유 기록)로 CI `rendered/`·`k8s/` 검사에 `--ignorefile` 적용(대조군으로 다른 규칙 미은폐 확인).
 - ~~Grafana OOM 위험~~ → 정정(12:14Z): 494·518Mi는 파드 합계(사이드카 2개 limit 없음), `grafana` 컨테이너는 362Mi·1h 최대 392.6Mi / limit 512Mi(77%), 재시작 0 → 조치 불필요, 추이만 관찰.
 - `PatchstepEgressSpike` 임계 1 MiB/s: S2에서 API·Valkey 파드 오탐 여부 기록(추정 최대 0.53 MB/s), S4 모의 송신은 약 2 MiB/s로 설계(`tests/s4-mock-sender.sh`).
 - Argo CD 전환 뒤 기존 Helm 릴리스 기록(`patchstep` REVISION 1~3)은 남는다 → 이후 `patchstep`에 `helm upgrade` 금지, 리포트에 기록.
@@ -128,5 +129,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P3 ⑤ 기록 커밋 승인(④+ 기록 포함) → ⑥ REPORT 4·5장 일부(Gemini 초안 → Claude 사실 대조, 결정 7)·단계 완료 보고·커밋 → 컷 3(전반) 한 줄 알림 → P4-상(S2) 착수.
+- P3 ⑥ 커밋·push 승인 → P4-상(S2 + S1 잔여·AIOps, D-10·D-07) 착수: `docs/EXECUTION_PROMPT.md` P4-상 절 순서. 착수 전 점검: 엣지 80 허용(k6 Job 출발지, 열린 문제), worker-1 메모리(G-07), `hpa.enabled` 커밋 직후 replicas ≥ 2(G-02), S2 종료 뒤 15분 이상 지나 S1(G-09), AIOps 작업 공간 신뢰 유지·토큰 재발급.
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).

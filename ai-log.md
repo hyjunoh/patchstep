@@ -242,3 +242,10 @@
 - 확인 방법: 커밋 대상 경로 8곳(`.gitignore`·`ai-log.md`·`docs/PROGRESS.md`·`docs/reviews`·`evidence`·`scripts`·`aiops`·`scenarios`)을 하나씩 `--redact`로 재검사 → 모두 no leaks, 이력 전체(`--log-opts="--all"`) no leaks → 5건은 커밋 대상 밖
 - 판정: **틀림**(검사 범위 지정 실수, 비밀 값 노출·커밋 영향 없음)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 작업 트리 검사는 커밋 대상 경로만 지정하고, 공통 게이트는 이력 검사(`--log-opts="--all"`)로 한다. 무시 대상 5건의 내용은 확인하지 않는다(비밀 파일 열람 금지).
+
+### [P3] Gemini 초안 — 리포트 4-9~4-11·5-3 (2026-12-11 00:05)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 012, 291초, 도구 25회·거부 0·`--out` 밖 변경 0) 초안 → Claude 증거 대조·수정
+- AI 결과 요약: `docs/REPORT.md`에 CI 게이트·Argo CD GitOps·접근 제어와 AIOps 하네스·관측·SLO·알림 4절 추가, 머리 표·목차·5장 안내 문장만 갱신(지정 범위 준수). 실패·한계(CI 1~3차, DRY-RUN 1회차, 교차 검토 적발)를 숨기지 않았다. 증거와 PROGRESS·설정 파일의 불일치 3건(`.trivyignore.yaml` 범위, PC 출처 `[UFW BLOCK]` 건수, `values.yaml` refresh 주석)과 기존 5-1의 Docker Hub 계정 실명 표기를 스스로 보고했다.
+- 확인 방법: 추가 절의 수치·시각을 증거 원문과 대조(CI 소요 7건 시각 차 재계산, Argo CD 설치 메모리·인수·시연 시각, SSH·sudoers·can-i 건수, promtool·Alertmanager·가용성 10분 측정값) + `git diff -U0`로 범위 확인
+- 판정: **대체로 맞음** — 수정 4건: ① Argo CD limits 합 1,152Mi를 worker-1 전체 값처럼 쓰고 "85% 초과 시 core 전환"이라는 계획에 없던 조치를 씀 ② 번레이트 탐지 "≈2.5분"이 증거에 없는 계산값 → 단위 시험 실측(20m → 22m30s)으로 교체 ③ 한계 목록에 SSH·정규식 한계가 괄호로 뒤섞임 → 항목 분리 ④ 5-1 Docker Hub 계정 실명 → `{{DH_USER}}`
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정 + 불일치 3건은 원본(PROGRESS·`k8s/argocd/values.yaml` 주석)을 증거에 맞게 정정. 재발 방지: 리포트 초안 지시서에 "증거에 없는 계산값은 계산식과 함께 '추정'으로 표기"를 넣는다.
