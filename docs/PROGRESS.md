@@ -21,6 +21,8 @@
 
 6. **`ask` 목록 명령의 글 승인 (2026-12-10 20:48 KST)**: `.claude/settings.json` `ask` 목록 명령(`git commit/push`, `terraform init/plan/apply/destroy`, `tflint --init`, `kubectl apply/delete/rollout`, `helm upgrade/install`, `docker build/push`, `bash scripts/*`·`./scripts/*`, `agy`)은 하네스 확인 창과 별도로 **실행 전에 글로 먼저 승인**을 받는다(`cd … &&`로 이어 쓴 경우·검증용 읽기 트래픽 포함). 계기: P3 ②에서 `bash scripts/s1-curl-loop.sh`(정상 조회 10분)를 승인된 4단계 증거 수집의 일부로 보고 글 승인 없이 시작함. 결정 4(P2 diff 위임)는 P2로 종료.
 
+7. **Gemini 협업 분담 (2026-12-10 23:11 KST)**: 사용자 지적("작업 부담이 모두 claude로…") 뒤 확정·유지. ① 보호 파일이 아닌 초안(스크립트·매니페스트·k6·리포트·포스트모템)은 Gemini 초안 → Claude 정적 검사·사실 대조 → 사람 diff ② Claude 단독 작성물(보호 파일·GitOps·RBAC·정책·급한 수정)은 적용·커밋 전에 Gemini 교차 검토 1회(`docs/reviews/<단계>-gemini-review.md`, Claude 확인 결과 표) ③ 명령 실행·디버깅·실측 증거는 Claude. 첫 교차 검토(009)에서 14건 중 14건 채택·부분 채택.
+
 ## 단계 체크리스트
 - [x] P0 저장소·가드레일·위임 하네스·미확인 사항 확인 (D-01 P0분) — 2026-12-10 14:30 KST 종료, 증거 커밋 41550bf push
 - [x] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) — 2026-12-10 17:05 KST 종료, 커밋 aa6b569 push → ★ 컷 1(항상 정지) 보고·대기
@@ -82,12 +84,12 @@
   · 대시보드 보완(사용자 화면 확인): 5xx 1분 식 `or vector(0)`·임계선 축 범위 → [x] 사람 diff → [x] ConfigMap 재적용(21:13 KST)
 - [x] ③ Argo CD 10.2.2(v3.4.6): 설치 전 worker-1 66% → 85% 미만이라 전체 모드(dex·notifications 끔, applicationset replicas 0), 로컬 렌더링으로 전 워크로드 `role=core-ops` 확인 → [x] 글 승인 → `helm install argocd`(21:25:52~21:26:38 KST, rc=0, 파드 4 Running + 훅 Job Completed, worker-1 71%, Argo CD 합계 약 91Mi) → `argocd-cm` 기본 exclusions에 Endpoints·EndpointSlice 확인 → 사용자: 초기 admin 비밀번호 별도 터미널 처리 → [x] 글 승인 → `kubectl apply -f k8s/argocd/patchstep-app.yaml`(21:54:20) → 9초 뒤 Synced·Healthy(자동, rev f116aae), 7종 추적 주석·`Endpoints/mariadb` 주석 없음, 파드·ReplicaSet rev 그대로(롤아웃 없음) → [x] 시연 커밋 9840021(replicas 2→3, 사람 diff·승인) push 21:56:51 → 32초 뒤 자동 동기화, 42초에 3/3(같은 ReplicaSet scale) → [x] `git revert` 3c8615d(사람 diff·승인) push 21:58:53 → 103초 뒤 자동 동기화, 2/2(새 파드만 종료) · 시연 중 5xx 0·알림 0(사용자 API 트래픽 없음 → SLI NaN) → `evidence/P3-cicd-argocd.txt` §3~§5 (D-09)
 - [x] ④ 접근 제어·RBAC (D-11, 22:38~22:43 KST): 두 VM SSH 수집 — publickey만 제시·root 키 수락 후 거부·sudoers NOPASSWD 4개(sudo·admin 그룹 없음)·ufw 기본 deny+로그 low / `sudo sshd -T`는 최소 sudoers 밖이라 거부, 일반 사용자 `sshd -T`는 `50-cloud-init.conf`(0600) 읽기 불가 → 외부 인증 시험으로 갈음 / `nc -vz` edge→DB·DB→edge·PC→DB·PC→edge 9100 전부 시간 초과 + 수신 측 `[UFW BLOCK]` 포트당 3건, 대조군(22·워커→DB 3306·node_exporter up) 정상 → `k8s/rbac/rbac-readonly.yaml`(`ai-reader` 읽기)·`rbac-remediate.yaml`(`sre-operator` 읽기+`pods/eviction`; 첫 초안 pods delete는 trivy KSV-0048 → eviction) → 사람 diff·글 승인 → apply(22:41:44) → `can-i` 대행 36항목 + Secret 4항목(사용자 터미널) 전부 일치 → `evidence/P4-security-access.txt`
-- [ ] ④+ Gemini 교차 검토(009, 22:47~22:54 KST, `docs/reviews/P3-gemini-review.md`): Claude 단독 P3 산출물 대상 지적 14건 → Claude 확인 채택 9·부분 채택 5·전체 기각 0 → 수정 초안(AppProject whitelist·replicas ignoreDifferences+RespectIgnoreDifferences·PDB AlwaysAllow·podAnnotations·추적 방식 고정·RBAC pods/log get·HPA·metrics 읽기·valkey `or vector(0)`·MariaDB `absent`+시험 2그룹·증거 정정/보강) → promtool 6그룹·helm lint·렌더링 비교(기본값은 PDB 한 줄만)·trivy rc=0 → [ ] 사람 diff → [ ] 적용 4건(글 승인) → [ ] 커밋
-- [ ] ⑤ AIOps 하네스(`scripts/make-ai-reader-config.sh`는 사용자가 복사해 둠, 미커밋 — NS 기본값 수정 대기). `ai-reader` 토큰 `can-i` 5종 중 `get secrets`는 Claude 세션에서 거부되므로 사용자 터미널에서 실행
+- [x] ④+ Gemini 교차 검토(009, 22:47~22:54 KST, `docs/reviews/P3-gemini-review.md`): Claude 단독 P3 산출물 대상 지적 14건 → Claude 확인 채택 9·부분 채택 5·전체 기각 0 → 수정 초안(AppProject whitelist·replicas ignoreDifferences+RespectIgnoreDifferences·PDB AlwaysAllow·podAnnotations·추적 방식 고정·RBAC pods/log get·HPA·metrics 읽기·valkey `or vector(0)`·MariaDB `absent`+시험 2그룹·증거 정정/보강) → promtool 6그룹·helm lint·렌더링 비교(기본값은 PDB 한 줄만)·trivy rc=0 → [x] 사람 diff → [x] 적용 4건(RBAC 23:06:18·patchstep-app 23:06:30·`helm upgrade argocd` REVISION 2 23:07:20·PrometheusRule 23:08:38, 각 읽기 확인) → [x] 커밋 351f780 push(23:11:08) → 15초 뒤 자동 동기화(PDB만 configured, 파드 불변)
+- [x] ⑤ AIOps 하네스(결정 7 분담): Gemini 010 초안(`scripts/masked-logs.sh`·`scripts/ai-diagnose.sh`·`mark.sh` 라벨 4개) → Claude 정적 검사·수정 4건 / Claude 작성 `aiops/CLAUDE.md`·`aiops/.claude/settings.json`·`make-ai-reader-config.sh`(NS·클러스터 이름 patchstep, 출력 IP·홈 경로 가림)·`.gitignore` 예외 정리 → Gemini 011 교차 검토 14건(채택 9·부분 3·드라이런 판정 1·보류 1, A-01 go-template-file 로컬 파일 읽기·A-02 `-s` 토큰 유출 실결함) → 사람 diff → 자가 시험 30/30·가드 rc=2 ×2 → 토큰 2h(23:44)·can-i 4종 일치·whoami ai-reader → 실제 로그 마스킹·100줄 상한 → DRY-RUN 1/2 안전 쪽 실패(작업 공간 미신뢰로 allow 무시) → 사용자 신뢰 수락·`--append-system-prompt-file CLAUDE.md`(사람 diff) → DRY-RUN 2/2 기대값 10/10 일치(23:47). `evidence/P4-security-access.txt` 6절. `get secrets`·`list secrets`(ai-reader 토큰)는 사용자 터미널 확인 no·no(23:52) → can-i 5종 전부 일치
 - [ ] ⑥ REPORT 4·5장 일부·커밋 → 컷 3(전반) 한 줄 알림
 
 ## 열린 문제
-- ~~`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴~~ → 해결: 사용자 추가 결정 5(이름 `scripts/make-ai-reader-config.sh`). P3에서 `.gitignore`의 `!scripts/make-kubeconfig.sh` 예외는 새 이름 기준으로 정리.
+- ~~`scripts/make-kubeconfig.sh` vs `*kubeconfig*` 패턴~~ → 해결: 사용자 추가 결정 5(이름 `scripts/make-ai-reader-config.sh`). `.gitignore`의 `!scripts/make-kubeconfig.sh` 예외 삭제(새 이름은 패턴 비해당, `git check-ignore` 확인).
 - 엣지 80 허용: k6 Job(클러스터 안)은 워커 노드 IP로 edge에 도착 → P4 전 `http_allowed_cidrs` 또는 워커 IP 80 허용 필요(미반영).
 - ~~P3 CI 게이트: 차트 렌더링 trivy KSV-0125~~ → `.trivyignore.yaml`(id+paths `patchstep.yaml` 한정, 사유 기록)로 CI `rendered/` 검사에만 예외.
 - ~~Grafana OOM 위험~~ → 정정(12:14Z): 494·518Mi는 파드 합계(사이드카 2개 limit 없음), `grafana` 컨테이너는 362Mi·1h 최대 392.6Mi / limit 512Mi(77%), 재시작 0 → 조치 불필요, 추이만 관찰.
@@ -98,7 +100,8 @@
 - S4 1차 차단(`NetworkPolicy/patchstep-egress-allow`, 결정 2 차트 템플릿): `helm template` 렌더 결과를 `kubectl apply`하면 추적 주석이 없어 Argo CD가 prune하지 않는다 → 같은 템플릿을 커밋·push하면 Argo CD가 인수(P4에서 확인).
 - [교차 검토 반영 — P4 사전 점검] S2 개선 단계에서 `hpa.enabled=true` 커밋 직후 `patchstep-api` replicas가 2 미만으로 떨어지지 않는지 확인(G-02: ignoreDifferences·RespectIgnoreDifferences 적용 전제, 떨어지면 즉시 기록). S2 k6 실행 전 worker-1 메모리(Argo CD·kps 상주, limits overcommit) 확인(G-07). S2 종료 뒤 15분 이상 지나 S1 착수(15분 창 희석으로 번레이트 알림 지연 — G-09). `for: 1m`·최소 트래픽 가드는 S1 실측 뒤 판단.
 - [교차 검토 반영 — S4 런북] 1차 차단은 `helm template patchstep k8s/patchstep -n patchstep -s templates/networkpolicy-egress.yaml | kubectl apply -f -`(템플릿 원본 직접 apply 금지), 2차 재배포는 `values.yaml` `podAnnotations` 커밋·push. 폴링 대기(최대 180초)를 줄일지(Application refresh 어노테이션) S4 착수 전 결정(G-04·G-08).
-- [교차 검토 반영 — ⑤] `ai-reader`는 RBAC상 원문 로그를 읽을 수 있다 → `aiops/.claude/settings.json`에서 `kubectl logs`뿐 아니라 `kubectl * logs *`·`kubectl * --raw*`·`curl *`·`wget *` 등 우회 패턴까지 deny, 리포트에 한계 명시(G-03).
+- ~~[교차 검토 반영 — ⑤] `ai-reader` 원문 로그 우회~~ → `aiops/.claude/settings.json` deny(`kubectl logs*`·`kubectl * logs*`·`*--raw*`·파일 옵션·`-s`·리다이렉션 등) + 드라이런 확인. RBAC상 원문 로그 읽기 권한이 남는 한계는 리포트에 명시(G-03).
+- [⑤ AIOps 운영 전제] ① `claude -p`는 작업 공간 신뢰가 없으면 allow만 무시하고 전부 거부한다(DRY-RUN 1회차). `ai-diagnose.sh` 사전 확인은 신뢰 상태를 검사하지 않으므로 신뢰 기록(사용자 `~/.claude.json`)을 지우지 않는다. ② 진단 세션에도 자동 메모리(MEMORY.md, 개발용 메모 3줄)가 들어간다(1회차 모델 답) — 비밀 없음, 영향 낮음, 기록만. ③ Windows NTFS에서 `chmod 600` 미적용(`-rw-r--r--` 표시) — 사용자 프로필 ACL 의존. ④ DRY-RUN 카운터 2/2 소진(S1-db·S4-egress 카운터는 각 0/2). ⑤ 마스킹 래퍼 직접 실행 경로는 `../scripts/masked-logs.sh`(요구 문구 `./scripts/...`와 다름 — 작업 디렉터리 `aiops/` 기준).
 - 세션 셸에 `KUBECONFIG`가 비어 있을 수 있음(대화 이어 붙인 뒤 21:22 KST 발견) → 명령마다 `export KUBECONFIG="$HOME/.kube/patchstep.config"`(파일 내용은 열지 않음).
 
 ## 미결 선택 (사용자 결정 대기, 급하지 않음)
@@ -125,5 +128,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P3 ④ 기록 커밋 승인 → ⑤ AIOps(`make-ai-reader-config.sh` NS 기본값·`.gitignore` 정리 → 사람 diff → 토큰 2h 발급[`bash scripts/*` 글 승인] → `can-i` 5종 → `aiops/CLAUDE.md`·`aiops/.claude/settings.json`·`scripts/masked-logs.sh`·`scripts/ai-diagnose.sh` → 사람 diff → 마스킹 시험·`claude -p` 드라이런) → ⑥ REPORT 4·5장·커밋·컷 3(전반) 한 줄 알림.
-- P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`) 삭제 여부는 미확인(Claude 세션 조회 불가).
+- P3 ⑤ 기록 커밋 승인(④+ 기록 포함) → ⑥ REPORT 4·5장 일부(Gemini 초안 → Claude 사실 대조, 결정 7)·단계 완료 보고·커밋 → 컷 3(전반) 한 줄 알림 → P4-상(S2) 착수.
+- P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).

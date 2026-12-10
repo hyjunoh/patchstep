@@ -137,3 +137,12 @@ PromQL> max_over_time(sre:pod_transmit_bytes:rate1m[10m])
 - 알려진 한계: 앱 지표 SLI는 앱 파드가 모두 죽으면 실패를 세지 못한다(S1 워커 급정지) → 엣지 curl 로그로 보완.
   Grafana 메모리(정정 2026-12-10T12:14Z): grafana 컨테이너 362Mi, 1시간 최대 392.6Mi / limit 512Mi(약 77%), 재시작 0.
   (처음 적은 "494Mi / 512Mi OOM 위험"은 파드 전체[컨테이너 3개, 사이드카 2개는 limit 없음] 합계를 컨테이너 limit과 비교한 오독)
+
+## 7. 교차 검토(Gemini 009) 반영 — 규칙 갱신 (2026-12-10 23:08 KST)
+# G-10: sre:valkey_hit:ratio_rate5m 분자 or vector(0) (전부 miss면 0, bypass만이면 값 없음)
+# G-14: PatchstepMariaDBHostDown expr = up{job="db-mariadb-node"} == 0 or absent(up{job="db-mariadb-node"}), 감지 시간 주석에 scrape_timeout 10s 반영
+$ bash tests/slo-rules-test.sh   → SUCCESS: 11 rules found / 시험 6그룹 SUCCESS (추가: MariaDB absent → 45s Firing·15s 없음, 히트율 전부 miss = 0, bypass만 = 값 없음)
+$ kubectl apply -f k8s/observability/slo-rules.yaml      (23:08:38 KST)  prometheusrule.monitoring.coreos.com/patchstep-slo configured
+# 반영 확인(Prometheus rules API): 23:09:45 새 식 로드(적용 67초 뒤) → 23:10:02 lastEval 14:09:58Z health ok 11/11, 알림 3종 inactive, lastError 없음
+up{job="db-mariadb-node"} => 1 · absent(up{job="db-mariadb-node"}) => 없음 · ALERTS(pending|firing, Watchdog 제외) => 없음
+# 실제 수집 주기(targets API): kubelet /metrics/cadvisor 10s(timeout 10s), db-mariadb-node·edge-nginx-node 30s(10s), patchstep-api 15s(10s)

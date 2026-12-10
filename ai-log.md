@@ -214,3 +214,31 @@
 - 확인 방법: 지적마다 파일 대조 + 클러스터 읽기 전용 조회(Prometheus targets API 수집 주기, `count by (pod, interface)`, Deployment last-applied 주석, `can-i`), 사용자 터미널 Secret 확인 → 수정 뒤 promtool(6그룹)·helm lint·수정 전후 렌더링 비교·trivy rc=0
 - 판정: 채택 9·부분 채택 5·전체 기각 0 (Claude 산출물 **틀림** 다수 — 교차 검토로 P4 전에 적발)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 위 수정 초안(사람 diff·적용 승인 대기). 재발 방지: Claude 단독 작성물(특히 GitOps·RBAC·정책)은 적용 전에 Gemini 교차 검토를 한 번 거친다. 증거의 "완료" 표기는 사용자 확인을 받은 항목만 쓴다.
+
+### [P3] Gemini 초안 — AIOps 마스킹 래퍼·진단 실행기 (2026-12-10 23:20)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 010, 도구 17회·거부 0·`--out` 밖 변경 0) 초안 → Claude 정적 검사·수정
+- AI 결과 요약: `scripts/masked-logs.sh`(perl 마스킹 10규칙, 로그·`--self-test`·`--stdin` 3모드, 허용 목록 인자 파싱, ai-reader kubeconfig 고정, 100줄 이중 상한), `scripts/ai-diagnose.sh`(시나리오 3종, 회차 카운터 선증가, `can-i` 사전 확인, 우회 옵션 방어 검사, 출력 마스킹 저장), `scripts/mark.sh` 라벨 4개. 자가 시험 문자열을 실행 중 조립해 gitleaks 오탐을 피했다.
+- 확인 방법: shellcheck(경고 2건), 코드 정독, gitleaks `--no-git`, 사람 diff 뒤 `--self-test` 30/30·가드 2종 rc=2·실제 로그 마스킹
+- 판정: **부분 틀림** — shellcheck SC2337(pipefail에서 `grep -q` 경합)·SC2329, `mark.sh`에 절대 경로를 넘겨 출력에 사용자 홈 경로가 찍힘, `claude` 표준 입력 미차단, 공백 구분 키-값 규칙이 일반 문장("token expired")까지 가림, 자가 시험의 사설 IP 리터럴
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 위 5건 Claude 수정(보존 시험 2개 추가). 재발 방지: 초안 지시서에 "출력에 절대 경로 금지"와 "과마스킹 보존 시험"을 처음부터 넣는다.
+
+### [P3] Gemini 교차 검토 — Claude 작성 AIOps 권한 설정·지침 (2026-12-10 23:36)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 011, 449초, 도구 66회, 웹 검색 1회는 실행기 가드가 민감 값 의심으로 거부) 검토 → Claude 확인·수정
+- AI 결과 요약: 지적 14건(`docs/reviews/P3-aiops-gemini-review.md`). Claude가 놓친 실제 결함: ① `Bash(kubectl get *)` 허용 아래 `-o go-template-file=<파일>`로 관리자 kubeconfig 등 로컬 파일을 읽을 수 있음(A-01) ② `--server`만 막고 단축형 `-s`를 빠뜨려 ai-reader 토큰을 임의 주소로 보낼 수 있음(A-02) ③ 지침의 요청 경로 오류 — `Service/patchstep-api`는 ClusterIP 8000, 30080은 Envoy Gateway(A-09) ④ 앱이 DB 예외를 로그에 남기지 않는데 "DB 오류 흔적"을 찾으라고 지시(A-10).
+- 확인 방법: 파일 대조(`service-api.yaml`, `k8s/gateway/`, `app/main.py:18,180`), `claude --help`(-p 모드는 검증 실패 설정 파일을 조용히 무시) → 드라이런 2회차에서 #6·#7·#9 거부 실측
+- 판정: 채택 9·부분 3·드라이런 판정 1(A-04: aiops 설정만 적용 확인)·보류 1(A-07 `claudeMdExcludes` — 미확인 키가 설정 파일 전체를 무효화할 위험)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: deny 30여 개 추가, 파일 도구·하위 에이전트 도구 단위 거부, 지침 정정. 재발 방지: 명령 허용 규칙은 "그 명령이 파일을 읽거나 접속 대상을 바꾸는 옵션"까지 열거해 본다.
+
+### [P3] AIOps 드라이런 1회차 — 작업 공간 미신뢰로 allow 무시 (2026-12-10 23:45)
+- 사용 모델: Claude(`claude -p`, DRY-RUN 1/2) / 적발: 실행 출력 경고 + 모델 보고 표
+- AI 결과 요약: `Ignoring 5 permissions.allow entries … this workspace has not been trusted`. 거부 규칙은 적용됐지만 허용 규칙이 무시돼 `kubectl get`·마스킹 래퍼까지 거부. 모델은 `aiops/CLAUDE.md`도 컨텍스트에 없다고 답했다(자동 메모리 MEMORY.md만 적재).
+- 확인 방법: 무시된 allow 수(5 = aiops 설정, 루트는 18)와 `git status` 거부(aiops `Bash(git *)`)로 적용 설정 판정 → 사용자 CLI 신뢰 수락 + `--append-system-prompt-file CLAUDE.md` 추가(사람 diff) → 2회차 10/10 일치·AIOps 지침 적재 "예"
+- 판정: **틀림**(Claude 설계 가정 — `-p`에서 프로젝트 allow가 신뢰 없이 적용된다고 봄). 안전 쪽 실패라 영향 없음, 드라이런 1회 소모.
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 위 조치. 재발 방지: S1·S4 착수 전 점검 목록에 "작업 공간 신뢰 유지"를 넣는다(PROGRESS 열린 문제 ⑤ 운영 전제).
+
+### [P3] gitleaks를 작업 폴더 전체(`--no-git --source .`)로 실행 — 무시 대상 비밀 파일까지 스캔 (2026-12-10 23:48)
+- 사용 모델: Claude (커밋 전 정적 검사 명령 작성) / 적발: Claude 자체 점검(결과 "leaks found: 5")
+- AI 결과 요약: 커밋 전 검사로 작업 폴더 전체를 지정해 `.gitignore` 대상(Terraform 상태·변수 파일, `.agy-calls/` 기록 등)까지 gitleaks가 읽었다. 출력은 건수 한 줄만 표시했고 값·파일 이름은 보지 않았다.
+- 확인 방법: 커밋 대상 경로 8곳(`.gitignore`·`ai-log.md`·`docs/PROGRESS.md`·`docs/reviews`·`evidence`·`scripts`·`aiops`·`scenarios`)을 하나씩 `--redact`로 재검사 → 모두 no leaks, 이력 전체(`--log-opts="--all"`) no leaks → 5건은 커밋 대상 밖
+- 판정: **틀림**(검사 범위 지정 실수, 비밀 값 노출·커밋 영향 없음)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 작업 트리 검사는 커밋 대상 경로만 지정하고, 공통 게이트는 이력 검사(`--log-opts="--all"`)로 한다. 무시 대상 5건의 내용은 확인하지 않는다(비밀 파일 열람 금지).

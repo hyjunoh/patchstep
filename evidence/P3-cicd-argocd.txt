@@ -183,3 +183,28 @@ sum by (route, status) (increase(patchstep_http_requests_total{namespace="patchs
 ALERTS{alertstate="firing",alertname!="Watchdog"} → 없음 · up{job="patchstep-api"}==1 → 2
 # 시연 중 사용자 API(/api/v1/*) 트래픽은 없었다 → SLI 기록 규칙은 0/0 = NaN. 무중단 여부는 probe·scrape 기준(5xx 0건)으로만 확인했고,
 #   부하 중 무중단은 P4 S1·S2에서 k6로 확인한다.
+
+## 6. 교차 검토(Gemini 009, docs/reviews/P3-gemini-review.md) 반영 적용 (2026-12-10 23:06~23:11 KST)
+### 6-1. AppProject 허용 목록(G-01) · replicas ignoreDifferences(G-02)
+$ kubectl apply -f k8s/argocd/patchstep-app.yaml      (23:06:30 KST, rc=0)
+appproject.argoproj.io/patchstep configured
+application.argoproj.io/patchstep-app configured
+whitelist=[Service · apps/Deployment · policy/PodDisruptionBudget · autoscaling/HorizontalPodAutoscaler · networking.k8s.io/NetworkPolicy · monitoring.coreos.com/ServiceMonitor]
+blacklist=[Secret]
+ignoreDifferences=[{"group":"apps","jsonPointers":["/spec/replicas"],"kind":"Deployment","name":"patchstep-api"}]
+syncOptions=["CreateNamespace=false","RespectIgnoreDifferences=true"]
+23:06:36~23:06:46 Synced Healthy (conditions 없음), 리소스 7종 Synced, 파드 3개 이름·시작 시각·재시작 수 불변
+# S2에서 hpa.enabled=true 커밋 직후 replicas가 2 미만으로 떨어지지 않는지는 P4에서 실측한다(현재는 설정만 확인)
+### 6-2. 추적 방식 고정(G-08)
+$ helm upgrade argocd argo/argo-cd --version 10.2.2 -n argocd -f k8s/argocd/values.yaml --wait --timeout 10m   (23:06:52 → 23:07:20 KST)
+Release "argocd" has been upgraded.  REVISION: 2   rc=0
+# 사전 렌더링 비교: argocd-cm 1줄(application.resourceTrackingMethod: annotation) + checksum/cm 주석 3곳 → controller·repo-server·server 롤링 재시작
+argocd-application-controller-0 · argocd-repo-server · argocd-server → Ready, 재시작 0 (redis 유지)
+$ kubectl -n argocd get cm argocd-cm → resourceTrackingMethod=annotation
+deploy/patchstep-api tracking-id=patchstep-app:apps/Deployment:patchstep/patchstep-api (유지) · worker-1 메모리 72%
+### 6-3. 차트 변경 커밋 351f780 → 자동 동기화 (G-04 podAnnotations · G-06 PDB AlwaysAllow)
+$ git push origin main      23:11:08 KST   860512b..351f780
+23:11:21 860512b Synced Healthy Succeeded pdbPolicy=none
+23:11:26 351f780 Synced Healthy Succeeded pdbPolicy=AlwaysAllow          # push → 동기화 시작 15초(14:11:23Z)
+syncResult: PodDisruptionBudget/patchstep-api-pdb configured · Service 3 · Deployment 2 · ServiceMonitor unchanged
+# 사전 렌더링 비교대로 Deployment 불변(podAnnotations 빈 값) → 파드 3개 그대로, patchstep-api rev 3, pdb allowed=1 healthy=2/1
