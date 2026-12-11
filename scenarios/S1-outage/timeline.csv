@@ -14,3 +14,5 @@ time_utc,label,note
 2026-12-11T16:08:01Z,완화,[무효] S1-4 stale 비교 개선 전 1차: 주입 실패로 장애 창 없음(예정 종료 시각만 기록)
 2026-12-11T16:11:27Z,주입,S1-4 stale 비교 개선 전 2차: port-forward POST /fault_injection error all 180s 응답 200 (cache on, stale off, max_fails=3/30s)
 2026-12-11T16:14:28Z,완화,S1-4 stale 비교 개선 전 2차: 장애 창 180초 종료(Valkey 키 자동 만료)
+2026-12-11T16:24:02Z,주입,S1-4 stale 비교 개선 후: port-forward POST /fault_injection error all 180s 응답 200 (cache on, stale on, max_fails=1/5s)
+2026-12-11T16:27:21Z,완화,S1-4 stale 비교 개선 후: 장애 창 180초 종료(Valkey 키 자동 만료 16:27:02Z)

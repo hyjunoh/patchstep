@@ -1,0 +1,126 @@
+# S1 장애 대응 — 파드 페일오버 · Nginx stale 전후 비교 · DB RPO/RTO (D-07)
+# 작성: 2026-12-12 KST · 경로: 본인 PC → VPN → 엣지 Nginx(edge-nginx-patchstep) 80 → Envoy Gateway NodePort 30080 → patchstep-api ×2 → MariaDB VM
+# IP는 기록하지 않는다(curl 로그는 scripts/s1-curl-loop.sh가 IP 없이 저장, plan·nginx -T 출력은 x.x.x.x로 마스킹, 원문은 저장소 밖).
+# 판정 기준(D-07): 파드 페일오버 < 30초 · 같은 3분 장애 창에서 stale·upstream 변경 전후 실패 건수/비율 감소(X-Cache-Status: STALE)
+#                 · backup.sh 15→5분 RPO ≤ 5분 · MariaDB VM 소실 RTO ≤ 10분·해시 100% 일치(3절 이후, 진행 예정)
+# 측정 도구: scripts/s1-curl-loop.sh(1초 주기, --max-time 2, 열 time_utc,http_code,time_total_s,x_cache_status), scripts/s1-summary.py,
+#            주입 시각 기준 구간 집계(저장소 밖 보조 스크립트 — 주입 전 / [0,180)초 / 그 뒤), Prometheus(kubectl get --raw 서비스 프록시, IP 미사용)
+
+## 1. S1-3 파드 페일오버 (캐시 우회 경로 — 앱 파드까지 실제로 도달하는 요청만 측정)
+# 경로: /api/v1/manifest?nocache=1 → 엣지 proxy_cache_bypass $arg_nocache로 L1을 건너뜀(X-Cache-Status: BYPASS)
+# 사전 배치: patchstep-api 2개 = worker-1 1개 + worker-2 1개(custom-columns로 확인), PDB minAvailable 1
+$ kubectl -n patchstep delete pod patchstep-api-…-xmwhh      # worker-2 쪽 파드, 사람 승인, 2026-12-11T16:00:42Z
+# timeline: 16:00:41Z 주입 → 16:00:49Z 복구(대체 파드 patchstep-api-…-spcf5, worker-2, Ready)
+# 대체 파드 Ready까지: 7.8초 (판정 < 30초 → 통과)
+$ python scripts/s1-summary.py scenarios/S1-outage/curl-pod-failover.log
+응답 코드/X-Cache-Status: 200/BYPASS 115건
+요청 115건 (2026-12-11T16:00:22.009Z ~ 2026-12-11T16:02:21.810Z, 119.8초)
+응답 코드별: 200 115건
+비 200 없음 — 중단 관찰되지 않음
+# 최대 응답 시간 0.094초. 삭제 중인 파드는 종료 신호와 함께 엔드포인트에서 빠지고 남은 파드 1개가 받아 사용자 실패 0건.
+# 판정: 통과(대체 7.8초, 실패 0/115).
+
+## 2. S1-4 Nginx stale · upstream 전후 비교 (캐시 ON, 같은 3분 장애 창)
+### 2-0. 공통 조건
+# 장애: POST /fault_injection {"mode":"error","scope":"all","duration_s":180} — Valkey 키 fault:global로 두 API 파드가 모두 /api/v1/*에 503
+# 주입 경로: kubectl -n patchstep port-forward svc/patchstep-api 18000:8000 (HTTPRoute는 /api/v1·/healthz·/metrics만 노출)
+# 주입 성공 조건: HTTP 200 + 응답에 expires_at이 있을 때만 timeline '주입' 기록
+# 측정: /api/v1/manifest(캐시 대상, nocache 없음), 1초 주기 약 260초(주입 약 20초 전 시작)
+# 엣지 L1 proxy_cache_valid 200 15s, proxy_cache_lock on, proxy_next_upstream error timeout http_502 http_503 http_504
+
+### 2-1. 무효 시도(개선 전 1차) — 기록만 남기고 비교에서 제외
+# 2026-12-11T16:05:00Z 엣지 경유 POST /fault_injection → HTTP 404(HTTPRoute 미노출). 장애가 주입되지 않았다(Claude 절차 오류, ai-log 기록).
+$ python scripts/s1-summary.py scenarios/S1-outage/curl-stale-before-invalid.log
+응답 코드/X-Cache-Status: 200/EXPIRED 17건, 200/HIT 231건
+요청 248건 (2026-12-11T16:04:40.734Z ~ 2026-12-11T16:09:00.076Z, 259.3초)
+비 200 없음 — 중단 관찰되지 않음
+# timeline 해당 2행은 '[무효]' 접두어로 표시. 재시도는 port-forward + 성공 조건 확인으로 바꿨다.
+
+### 2-2. 개선 전 — stale_enabled=false, upstream max_fails=3 fail_timeout=30s
+# 주입 2026-12-11T16:11:26.882Z(응답 200, expires_at 확인) → 창 종료 16:14:27Z
+$ python scripts/s1-summary.py scenarios/S1-outage/curl-stale-before.log
+응답 코드/X-Cache-Status: 200/EXPIRED 5건, 200/HIT 62건, 502/EXPIRED 174건, 503/EXPIRED 5건
+요청 246건 (2026-12-11T16:11:07.360Z ~ 2026-12-11T16:15:27.979Z, 260.6초)
+응답 코드별: 200 67건, 502 174건, 503 5건
+감지(첫 비 200): 2026-12-11T16:11:39.347Z (503)
+마지막 비 200  : 2026-12-11T16:14:48.829Z (502)
+복구(이후 연속 200 시작): 2026-12-11T16:14:49.886Z
+중단 시간(감지~복구): 190.5초
+중단 구간 요청 179건 중 비 200 179건: 502 174건, 503 5건
+# 구간 집계(주입 시각 기준)
+주입 전: 요청 19건, 비 200 0건 (0.0%) | 200/EXPIRED 2, 200/HIT 17
+장애 창 0~180초: 요청 169건, 비 200 158건 (93.5%) | 200/HIT 11, 502/EXPIRED 153, 503/EXPIRED 5
+창 종료 뒤: 요청 58건, 비 200 21건 (36.2%) | 200/EXPIRED 3, 200/HIT 34, 502/EXPIRED 21
+창 안 첫 실패 +12.5초(L1 캐시 15초가 남은 동안만 HIT), 창 종료 뒤 마지막 실패 +201.9초
+# 해석: 두 upstream이 503을 max_fails(3)번 내면 30초 동안 내려가 'no live upstreams' → 502. 장애가 끝난 뒤에도 fail_timeout 30초가
+#       지날 때까지 약 22초 더 502가 이어졌다. stale이 꺼져 있어 캐시에 지난 응답이 있어도 내주지 못했다.
+
+### 2-3. 개선 — terraform/variables.tf default 변경(.tf 커밋 16625be, 일회성 -var 아님)
+$ git diff (요지)
+-  default = false   # stale_enabled
++  default = true
+-  default = 3       # upstream_max_fails
++  default = 1
+-  default = "30s"   # upstream_fail_timeout
++  default = "5s"
+$ terraform -chdir=terraform plan -input=false -no-color -detailed-exitcode -out=<저장소 밖>/tfplan   (rc=2)
+  # module.edge_nginx.terraform_data.edge_config_apply must be replaced
+          ~ config_sha256          = "7715341f…" -> "8c1783b6…"
+          ~ stale_enabled          = false -> true
+          ~ upstream_fail_timeout  = "30s" -> "5s"
+          ~ upstream_max_fails     = 3 -> 1
+  Plan: 1 to add, 0 to change, 1 to destroy.     # VM·클러스터 변경 없음
+$ conftest test <정제 plan JSON> -p terraform/policies
+9 tests, 9 passed, 0 warnings, 0 failures, 0 exceptions
+$ terraform apply <저장소 밖>/tfplan   # 사람 승인, rc=0, "Apply complete! Resources: 1 added, 0 changed, 1 destroyed." → plan 폴더 즉시 삭제
+$ ssh <edge> 'sudo nginx -T' | grep (마스킹)
+    server x.x.x.x:30080 max_fails=1 fail_timeout=5s;
+    server x.x.x.x:30080 max_fails=1 fail_timeout=5s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_cache_valid 200 15s;
+        proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+        proxy_cache_background_update on;
+# 캐시 예열: 200 STALE → 200 HIT → 200 HIT (만료 항목을 stale로 내주고 백그라운드 갱신 확인)
+
+### 2-4. 개선 후 — stale_enabled=true, upstream max_fails=1 fail_timeout=5s (그 밖 조건 동일)
+# 주입 2026-12-11T16:24:02.157Z(응답 200, expires_at 16:27:02.375Z) → 창 종료 16:27:02Z
+$ python scripts/s1-summary.py scenarios/S1-outage/curl-stale-after.log
+응답 코드/X-Cache-Status: 200/HIT 80건, 200/STALE 168건
+요청 248건 (2026-12-11T16:23:41.316Z ~ 2026-12-11T16:28:01.638Z, 260.3초)
+응답 코드별: 200 248건
+비 200 없음 — 중단 관찰되지 않음
+# 구간 집계(주입 시각 기준)
+주입 전: 요청 20건, 비 200 0건 (0.0%) | 200/HIT 18, 200/STALE 2
+장애 창 0~180초: 요청 171건, 비 200 0건 (0.0%) | 200/HIT 10, 200/STALE 161
+창 종료 뒤: 요청 57건, 비 200 0건 (0.0%) | 200/HIT 52, 200/STALE 5
+# 장애 창 200 응답 시간: 중앙값 0.0135초, 최대 0.074초(개선 전 창 안 200은 11건뿐, 최대 0.020초)
+
+### 2-5. 전후 비교 (같은 3분 장애 창, 같은 경로·주기)
+| 항목                         | 개선 전(stale off, 3/30s) | 개선 후(stale on, 1/5s) |
+|------------------------------|---------------------------|-------------------------|
+| 장애 창 요청                 | 169                       | 171                     |
+| 장애 창 실패(비 200)         | 158 (93.5%)               | 0 (0.0%)                |
+| 장애 창 응답 구성            | HIT 11 · 502 153 · 503 5  | HIT 10 · STALE 161      |
+| 창 종료 뒤 실패              | 21 (+201.9초까지)         | 0                       |
+| 사용자 체감 중단 시간        | 190.5초                   | 0초                     |
+| API가 받은 5xx(180초 증가량) | 14.3                      | 61.1                    |
+# 판정: 실패 건수·비율 감소(158→0, 93.5%→0%), X-Cache-Status: STALE 161건 → 통과.
+# API 5xx 증가량이 개선 후 더 큰 것은 max_fails=1/5초라 엣지가 원천을 더 자주 다시 시도(백그라운드 갱신)했기 때문이다.
+#   개선 전에는 30초씩 upstream을 내려 원천 요청 자체가 적었다. 원천 부하는 여전히 초당 1건 미만이다.
+# 한계: stale 응답은 마지막으로 캐시된 manifest다. 장애 중 새 패치를 배포하면 장애가 끝날 때까지 옛 manifest가 나간다
+#   (proxy_cache_use_stale에 시간 상한이 없음 — 리포트 잔존 위험에 기록).
+
+### 2-6. 번레이트 알림(PatchstepAvailabilityBurnRateHigh) 비교 — Prometheus ALERTS 시계열(30초 간격)
+# 규칙: (1 - sre:sli_availability:ratio_rate15m) > 14.4*0.005 and (1 - sre:sli_availability:ratio_rate5m) > 14.4*0.005, for 1m
+# SLI는 API 파드의 patchstep_http_requests_total(route /api/v1/*)로 계산 — 엣지 캐시가 내준 응답은 포함하지 않는다.
+개선 전: pending 16:13:30Z(주입 +123초) → firing 16:14:30Z(+183초) ~ 16:19:00Z
+개선 후: pending 16:24:30Z(주입 +28초) → firing 16:25:30Z(+88초) ~ 16:33:00Z
+# 해석:
+#  - 개선 전 통지는 장애 창이 거의 끝난 +183초에 왔다(for 1m과 5m 창 지연, Gemini 교차 검토 G-09 지적과 일치).
+#  - 개선 후에는 사용자 실패가 0건인데도 알림이 울렸다. SLI가 원천(API) 기준이라 엣지에 닿은 몇 안 되는 백그라운드 갱신 요청이 전부 503이면
+#    가용성이 0%로 계산된다. 원천 장애는 실제이므로 알림 자체는 맞지만, '사용자 영향'과는 다르다.
+#  - 개선 후 측정은 개선 전 측정 약 13분 뒤라 15분 창에 개선 전 실패가 남아 있었다(주입 시점 ratio_rate15m 0.333).
+#    그래서 개선 후 알림 시각(+28초·+88초)은 개선 전과 같은 조건의 비교가 아니다 — 비교에서 알림 시각은 참고값으로만 쓴다.
+#  - 개선 아이디어(미적용): 엣지 Nginx 로그 기반 사용자 SLI(STALE 포함 2xx 비율)를 별도 기록 규칙으로 두고, 원천 SLI 알림은 '원천 장애'로 이름을 나눈다.
+
+## 3. MariaDB VM 소실 — backup.sh 15→5분 RPO · destroy→apply·restore.sh RTO (진행 예정)

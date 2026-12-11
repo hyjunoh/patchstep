@@ -264,3 +264,17 @@
 - 확인 방법: `kubectl get pods -A -o custom-columns`(배치), `app/main.py`·`nginx-site.conf.tftpl`·`variables.tf`·`terraform.tfvars.example`·`iac-sec-ci.yml` 대조, 오프라인 k6 탐침(VU 부족 경고 빈도·표본 0건 하위 지표 값), 합성 로그로 요약 함수 재시험, `date -u -d` 변환
 - 판정: 채택 8·부분 4·기각 0. 틀린 지적: `Insufficient VUs` 경고가 반복돼 로그가 쌓일 수 있다는 추정(H-08①) — 탐침에서 실행당 1줄. 이미 확인한 사항 재지적 1건(H-09 KSV-0125).
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 위 반영(PROGRESS P4 진행 상세). Claude 첫 정리에서 `kubectl get pods -o wide`를 awk 열 번호로 잘라 재시작 칸(`3 (2h ago)`) 때문에 배치를 잘못 읽은 실수도 있었다(custom-columns로 재확인). 재발 방지: 파드 배치·상태는 custom-columns나 jsonpath로만 뽑는다. 측정 시나리오 초안 지시서에 "지표 산출식과 측정 창 기준 시각"을 처음부터 넣는다.
+
+### [P4] Gemini 초안 — S1 백업·복구 래퍼 `scripts/backup.sh`·`scripts/restore.sh` (2026-12-12 00:49)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 015, 218.4초, 도구 24회·거부 0·`--out` 밖 변경 0) 초안 → Claude 정적 검사·수정
+- AI 결과 요약: `backup.sh`는 DB IP를 `terraform output -raw db_mariadb_ip`로만 읽어 IPv4 형식 검증 뒤 쓰고 출력·오류에서 `****`로 가린다. `ssh … sudo /usr/local/sbin/patchstep-db-backup <이름>` → `scp`로 `.sql.gz`·`.sha256`·`.meta` 회수 → PC에서 `sha256sum -c`, `--interval 초 --runs N` 반복. `restore.sh`는 로컬 해시 확인 → `ssh-keygen -R` → SSH·cloud-init 대기 → 스테이징 복사 → `sudo patchstep-db-restore` → `.meta`의 행 수·data_sha256과 대조(MATCH/MISMATCH) → 시작·종료 UTC와 경과 초 출력. 백업 파일 이름은 정규식 검증을 통과해야만 원격 인자로 넘긴다.
+- 확인 방법: `shellcheck`(초안 2건: SC2029 원격 인자 클라이언트 쪽 전개, SC2329 trap에서만 부르는 함수), `bash -n`, gitleaks 경로 한정 0, CR 0(Python 바이트 계수), 원격 명령 이름·인자를 `cloud-init` 템플릿의 `patchstep-db-backup`·`patchstep-db-restore`·sudoers와 대조
+- 판정: **맞음**(동작 오류 미발견, 실행 검증은 S1 DB 단계에서) — Claude 보완: SC2029·SC2329 억제 주석과 사유(정규식 검증 뒤 의도된 전개, trap 호출 오탐)만 추가.
+- 한계·재발 방지: `--interval`은 각 회차 "뒤" 대기라 실제 주기는 간격 + 실행 시간이다 → RPO 계산은 백업 파일 시각 차로 한다(증거에 명시).
+
+### [P4] Claude 절차 오류 — S1-4 개선 전 1차 장애 주입을 엣지 경유로 보내 404 (2026-12-12 01:05 KST)
+- 사용 모델: Claude(S1-4 stale 비교 실행 명령 작성) / 적발: Claude 자체 점검(장애 창 동안 curl 로그 248건 전부 200, 실패 0건)
+- AI 결과 요약: `POST /fault_injection`을 엣지 Nginx(80) 경유로 보냈고 응답이 HTTP 404였는데, 응답 코드를 확인하지 않고 timeline에 '주입'을 기록한 뒤 3분 측정을 진행했다. Envoy HTTPRoute는 `/api/v1` 접두사·`/healthz`·`/metrics`만 노출하므로 `/fault_injection`은 클러스터 밖에서 닿지 않는다.
+- 확인 방법: 측정 결과(비 200 0건)와 기대(장애 창 실패) 모순 → 주입 명령 출력에서 404 확인 → `k8s/patchstep` HTTPRoute 규칙 대조
+- 판정: **틀림**(절차 오류, 서비스·데이터 영향 없음, 측정 약 4분 손실)
+- 무엇을 어떻게 고쳤는가 & 재발 방지: timeline 2행에 `[무효]` 접두어와 사유를 달고 로그를 `curl-stale-before-invalid.log`로 이름을 바꿔 남겼다(증거 2-1절). 재시도부터 `kubectl -n patchstep port-forward svc/patchstep-api 18000:8000` 경유로 바꾸고, "HTTP 200이고 응답에 `expires_at`이 있을 때만 '주입' 기록, 아니면 중단"하는 확인을 명령 안에 넣었다. 장애 주입 명령은 앞으로 모두 성공 조건을 먼저 확인한 뒤 기록한다.
