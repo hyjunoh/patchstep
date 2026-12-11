@@ -1,0 +1,15 @@
+job_name=k6-s2-after-20261211-152159
+stage=after
+run_name=20261211-152159
+job_state=Complete
+start_utc=2026-12-11T15:22:00Z
+start_epoch=1797002520
+end_utc=2026-12-11T15:29:36Z
+end_epoch=1797002976
+duration_s=456
+k6_started_utc=2026-12-11T15:22:01Z
+k6_started_epoch=1797002521
+k6_finished_utc=2026-12-11T15:29:31Z
+k6_finished_epoch=1797002971
+peak_start_epoch=1797002761
+peak_end_epoch=1797002941

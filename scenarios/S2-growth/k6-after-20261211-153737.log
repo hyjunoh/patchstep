@@ -1,0 +1,14 @@
+# [요약] k6 'Request Failed' 경고 줄은 저장 전에 요약했다(개수·종류·앞부분 표본).
+request_failed_lines=0
+request_failed_by_kind=none
+request_failed_samples=0
+# [본문] 위 경고를 뺀 나머지 줄(마스킹 뒤 순서 유지)
+=== Patchstep S2 성장 시나리오 k6 요약 ===
+실행시간: 449.7초 (피크 180.0초) | vus_max=120 | dropped_iterations=0
+[전체] 요청=131999건 | 평균RPS=293.6 | p50=1.5ms p90=2.0ms p95=2.2ms p99=4.0ms | 실패율=0.000%
+[피크] 요청=86400건 | 평균RPS=480.0 | p50=1.4ms p90=1.7ms p95=1.9ms p99=4.0ms | 실패율=0.000%
+[피크 성공 응답만] p50=1.4ms p90=1.7ms p95=1.9ms p99=4.0ms
+[피크 상태] 2xx=86400 4xx=0 5xx=0 연결실패(0)=0 본문파싱실패=0
+[피크 캐시] X-Cache-Status(HIT=86317 MISS=0 EXPIRED=83 STALE=0 NONE=0) | cache_source(valkey=80073 db=6327 none=0)
+[임계값] 전체판정=PASS (http_req_duration{phase:peak,expected_response:true}:p(95)<250=PASS, http_req_failed{phase:peak}:rate<0.005=PASS, http_req_duration{phase:peak}:p(95)<250=PASS, http_req_failed:rate<0.005=PASS)
+K6_SUMMARY_JSON {"scenario":"s2_growth","duration_s":449.66,"peak_duration_s":180,"vus_max":120,"dropped_iterations":0,"endpoints":{"overall":{"manifest":105573,"worlds":26426},"peak":{"manifest":69018,"worlds":17382}},"overall":{"requests":131999,"avg_rps":293.56,"duration_ms":{"p50":1.46,"p90":2.02,"p95":2.24,"p99":3.96},"failed_rate":0,"status":{"0":0,"2xx":131999,"4xx":0,"5xx":0,"other":0},"x_cache_status":{"HIT":131864,"MISS":0,"EXPIRED":135,"STALE":0,"UPDATING":0,"REVALIDATED":0,"BYPASS":0,"NONE":0,"OTHER":0},"cache_source":{"valkey":120455,"db":11544,"none":0,"other":0},"body_parse_failed":0},"peak":{"requests":86400,"avg_rps":480,"duration_ms":{"p50":1.39,"p90":1.71,"p95":1.92,"p99":4.04},"duration_ok_ms":{"p50":1.39,"p90":1.71,"p95":1.92,"p99":4.04},"failed_rate":0,"status":{"0":0,"2xx":86400,"4xx":0,"5xx":0,"other":0},"x_cache_status":{"HIT":86317,"MISS":0,"EXPIRED":83,"STALE":0,"UPDATING":0,"REVALIDATED":0,"BYPASS":0,"NONE":0,"OTHER":0},"cache_source":{"valkey":80073,"db":6327,"none":0,"other":0},"body_parse_failed":0},"thresholds":{"all_passed":true,"checks":{"http_req_duration{phase:peak,expected_response:true}:p(95)<250":true,"http_req_failed{phase:peak}:rate<0.005":true,"http_req_duration{phase:peak}:p(95)<250":true,"http_req_failed:rate<0.005":true}}}

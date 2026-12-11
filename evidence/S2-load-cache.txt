@@ -105,3 +105,118 @@ envoy-patchstep-gw ×2: 74~125m · k6 파드: 243~278m · 메모리 74~95Mi (lim
   → 계획 문서의 가설("DB CPU 포화")과 다르다. 리포트·포스트모템에 실측대로 적는다(측정 전 수치를 결과처럼 쓰지 않음).
 - 앱 측 p95(0.246 s)보다 k6 p95(0.348 s)가 약 100 ms 크다: 엣지 Nginx·Envoy·네트워크 구간과 CPU 스로틀링으로 생긴 대기열 시간으로 본다(구간별 분해는 하지 않음 — 한계).
 - 한계: k6가 worker-1에서 API 파드 1개·Envoy 1개·Valkey와 같은 노드를 쓴다(H-01). k6 CPU는 최대 278m로 limit 1000m의 28%라 부하 발생기 쪽 포화는 아니다.
+
+## 3. 개선 적용 (L1 Nginx 캐시 · L2 Valkey · HPA)
+### 3-1. GitOps — VALKEY_BYPASS false · HPA 활성 (커밋 01c5a3f, 사람 diff·승인, push 2026-12-12 00:14:09 KST)
+# 렌더링 차이(helm template HEAD vs 작업 트리): Deployment replicas: 2 줄 삭제 · env VALKEY_BYPASS "true"→"false" · HorizontalPodAutoscaler/patchstep-api-hpa 추가(min 2·max 4·CPU 50%)
+# 감시(5초 간격):
+00:17:37 rev=01c5a3f Synced/Progressing spec.replicas=2 upd/ready/total=1/2/3 hpa=[cpu: <unknown>/50% 2 4]
+00:17:50 rev=01c5a3f Synced/Progressing spec.replicas=2 upd/ready/total=2/2/3
+00:17:56 rev=01c5a3f Synced/Healthy     spec.replicas=2 upd/ready/total=2/2/2 hpa=[cpu: 5%/50% 2 4]
+min spec.replicas observed=2      # G-02: HPA 전환 때 기본값 1로 순간 축소 없음(ignoreDifferences + RespectIgnoreDifferences)
+# push → 동기화 약 208초(폴링 120초 + 지터; 이전 실측 32·103·135초보다 김 — S4·S5 폴링 대기 상한 근거)
+# 이벤트: Scaled up 7b5f9dc59 0→1 → Scaled down 6fb8b9dcd4 2→1 → up 1→2 → down 1→0 (maxUnavailable 0)
+
+### 3-2. Terraform — cache_enabled default true (.tf 커밋 01c5a3f, 교차 검토 H-06)
+$ terraform -chdir=terraform plan -input=false -no-color -detailed-exitcode -out=<저장소 밖>/tfplan   (00:15:43 KST, rc=2)
+  # module.edge_nginx.terraform_data.edge_config_apply must be replaced
+      ~ input = {
+          ~ cache_enabled = false -> true
+          ~ config_sha256 = "<sha256>" -> "<sha256>"
+            # (7 unchanged attributes hidden)
+        }
+  Plan: 1 to add, 0 to change, 1 to destroy.   instances/cluster actions: ["no-op","no-op","no-op"]
+$ conftest test plan-clean.json -p terraform/policies → 9 tests, 9 passed (rc=0)
+$ terraform -chdir=terraform apply … (2026-12-11T15:20:06Z ~ 15:20:12Z, 6초, rc=0) → Apply complete! Resources: 1 added, 0 changed, 1 destroyed.
+# ufw 규칙 변화 없음(1-2절과 같음)
+$ ssh ubuntu@{{EDGE_IP}} 'sudo /usr/sbin/nginx -T'    # 235줄, sha256 1fd286ff…
+191: proxy_cache_path /var/cache/nginx/patchstep levels=1:2 keys_zone=patchstep_cache:10m max_size=100m inactive=60m use_temp_path=off;
+197:     server {{WORKER1_IP}}:30080 max_fails=3 fail_timeout=30s;
+198:     server {{WORKER2_IP}}:30080 max_fails=3 fail_timeout=30s;
+223:         add_header X-Cache-Status $upstream_cache_status always;
+227:         proxy_cache patchstep_cache;
+229:         proxy_cache_valid 200 15s;
+230:         proxy_cache_lock on;
+# proxy_cache_use_stale 없음 = stale_enabled=false 유지(S1 비교용)
+
+### 3-3. 캐시 계층 동작 확인 (엣지 경유 curl)
+00:20:28 manifest 200 X-Cache-Status=MISS   → 00:20:29 HIT, HIT   / worlds MISS → HIT
+00:20:45 manifest(16초 뒤) 200 X-Cache-Status=EXPIRED   # L1 TTL 15초 만료 → 앱으로 전달
+앱 /metrics sum by (result)(patchstep_cache_requests_total): miss 2(manifest·worlds 첫 요청), hit 1(L1 만료 뒤 재조회 → L2 TTL 30초 안이라 Valkey HIT)
+
+## 4. 개선 후 측정 1회차 (cache_enabled=true · stale_enabled=false · VALKEY_BYPASS=false · HPA min 2/max 4)
+### 4-1. 실행 (사람 승인, 2026-12-12 00:21:59 KST)
+$ bash scripts/s2-run-k6.sh after
+사전 확인: core-ops 노드 메모리 사용률 67% (중단 기준 85% 이상)
+→ Job Complete(임계값 전부 통과, 종료 코드 0)
+# window: k6 컨테이너 2026-12-11T15:22:01Z ~ 15:29:31Z, 피크 창 epoch 1797002761 ~ 1797002941
+# 결과 파일: scenarios/S2-growth/k6-after-20261211-152159{.log,-summary.json,-window.txt}
+
+### 4-2. k6 요약
+request_failed_lines=0 / request_failed_by_kind=none
+실행시간: 449.6초 (피크 180.0초) | vus_max=120 | dropped_iterations=0
+[전체] 요청=131999건 | 평균RPS=293.6 | p50=1.5ms p90=2.0ms p95=2.3ms p99=4.0ms | 실패율=0.000%
+[피크] 요청=86401건 | 평균RPS=480.0 | p50=1.4ms p90=1.7ms p95=1.9ms p99=4.1ms | 실패율=0.000%
+[피크 상태] 2xx=86401 4xx=0 5xx=0 연결실패(0)=0
+[피크 캐시] X-Cache-Status(HIT=86307 MISS=0 EXPIRED=94 STALE=0 NONE=0)
+[임계값] 전체판정=PASS (피크 p95<250 · 성공만 p95<250 · 실패율<0.5% 피크·전체 모두 PASS)
+
+### 4-3. Prometheus — 피크 창(180초) · 전체 실행(450초)
+[피크] DB VM CPU% 최대 4.7 / 평균 1.1
+[피크] API 파드 CPU 합 최대 0.011 core (파드별 0.007 / 0.004)
+[피크] 앱 캐시 조회 결과 증가량 hit 65.5 · miss 22.9   (increase() 외삽값)
+[피크] 앱 HTTP 요청 증가량 manifest 200: 62.2 · worlds 200: 26.2 (합 88.4 ≈ k6 EXPIRED 94)
+[피크] 앱 DB 오류 증가량 0 · 앱 측 p95 최대 0.023 s
+[전체] API Ready 파드 수 최대 2 · 재시작 증가 0 · Patchstep 알림 발화 없음 · patchstep ns 송신 최대 3.7 KB/s
+
+### 4-4. 이중 캐시 히트율 (0절 정의)
+(L1 HIT 86,307 + L2 Valkey hit 65.5) / 피크 총 요청 86,401 = 99.97%   (목표 ≥ 92% 충족)
+- L1 단독 99.89%, 앱까지 간 요청 0.11%(EXPIRED 94건 — 15초마다 경로 2개 × 노드 캐시 만료), 그중 Valkey 적중 74.1%
+- DB 조회(Valkey miss)는 요청 1,000건당 약 0.27건(개선 전 1,000건 = 모든 요청)
+
+### 4-5. HPA · 자원
+- HPA는 확장하지 않았다: 전 구간 cpu 5~6%/50%, 복제본 2 유지(SuccessfulRescale 이벤트 없음). L1이 피크 요청의 99.89%를 흡수해 API 파드까지 가는 부하가 초당 약 0.5건이었기 때문이다(교차 검토 H-03 예상대로). 목표에 맞추려고 HPA 값을 바꾸지 않았다.
+- 피크 중 worker-1 CPU 15~22% · 메모리 67~68%, worker-2 CPU 4% · 메모리 18~19%. k6 파드 186~295m, API 파드 4~7m, Envoy 2~5m, Valkey 3m.
+
+## 5. 개선 후 측정 2회차 — 안정화 반복 (EXECUTION_PROMPT 646줄, 비상 2 미발동)
+$ bash scripts/s2-run-k6.sh after        # 사람 승인, 2026-12-12 00:37:37 KST, 사전 확인 메모리 65%
+→ Job Complete · k6 컨테이너 2026-12-11T15:37:39Z ~ 15:45:09Z · 부하종료 15:45:18Z
+# 결과 파일: scenarios/S2-growth/k6-after-20261211-153737{.log,-summary.json,-window.txt}
+request_failed_lines=0
+실행시간: 449.7초 (피크 180.0초) | vus_max=120 | dropped_iterations=0
+[전체] 요청=131999건 | 평균RPS=293.6 | p50=1.5ms p90=2.0ms p95=2.2ms p99=4.0ms | 실패율=0.000%
+[피크] 요청=86400건 | 평균RPS=480.0 | p50=1.4ms p90=1.7ms p95=1.9ms p99=4.0ms | 실패율=0.000%
+[피크 상태] 2xx=86400 4xx=0 5xx=0 연결실패(0)=0
+[피크 캐시] X-Cache-Status(HIT=86317 MISS=0 EXPIRED=83 STALE=0 NONE=0)
+[임계값] 전체판정=PASS
+Prometheus 피크 창: DB VM CPU 최대 4.5% / 평균 1.0% · API CPU 합 최대 0.010 core · Valkey hit 51.3 · miss 22.9 · 앱 요청 74.2(EXPIRED 83) · DB 오류 0 · 앱 p95 0.022 s
+전체 실행: API Ready 2 · 재시작 0 · Patchstep 알림 없음 · 송신 최대 3.6 KB/s
+이중 캐시 히트율 = (86,317 + 51.3) / 86,400 = 99.96% (L1 단독 99.90%, 앱까지 간 요청 중 Valkey 적중 69.1%, DB 조회 1,000건당 약 0.27건)
+HPA: 전 구간 cpu 4~6%/50%, 복제본 2(확장 없음). worker-1 CPU 7~21% · 메모리 65~70%, k6 파드 20~291m.
+→ 1회차와 같은 결과(재현성 확인).
+
+## 6. 전후 비교 (피크 3분 기준, 판정)
+| 지표                    | 목표       | 개선 전           | 개선 후 1회차 | 개선 후 2회차 | 판정 |
+| ----------------------- | ---------- | ----------------- | ------------- | ------------- | ---- |
+| 피크 평균 RPS           | 480        | 435.7 (dropped 7,981) | 480.0 (0) | 480.0 (0)     | 충족 |
+| 피크 p95                | < 250 ms   | 348.0 ms          | 1.9 ms        | 1.9 ms        | 충족 |
+| 피크 에러율             | < 0.5%     | 0%                | 0%            | 0%            | 충족 |
+| 이중 캐시 히트율        | ≥ 92%      | 0%                | 99.97%        | 99.96%        | 충족 |
+| DB VM CPU 최대          | —          | 13.2%             | 4.7%          | 4.5%          | —    |
+| API 파드 CPU 합 최대    | —          | 0.999 core(포화)  | 0.011 core    | 0.010 core    | —    |
+| DB 조회/요청 1,000건    | —          | 1,000             | 0.27          | 0.27          | —    |
+| HPA 복제본              | min 2/max 4| (HPA 없음) 2      | 2 (확장 없음) | 2 (확장 없음) | 한계 |
+- HPA 확장 로그(EXECUTION_PROMPT 647줄)는 얻지 못했다. 캐시가 부하를 흡수해 API CPU가 목표 50%의 1/10 수준이었다. HPA 동작은 "설정·지표 수집 정상(cpu 4~6%/50%, TARGETS <unknown> 해소)"까지만 증명하고, 확장은 미실측으로 둔다.
+- 개선 후 480 RPS는 시험 상한이지 포화점이 아니다(dropped 0, API CPU 2%). 개선 후 처리 용량은 "480 RPS 이상"으로만 적는다.
+
+## 7. 요청 1,000건당 비용 — 산출 입력과 잠정 계산 (P6에서 공식 단가로 확정, D-15)
+- 식: 월 비용 / (지속 처리량 RPS × 730 h × 3,600 s / 1,000)
+- 월 비용은 계획 시점 추정 단가(PLAN 570줄, 상시 8/16 구성 약 $160.94/월 — **추정**, P6에서 AWS 공식 단가표로 교체)
+- 개선 전: 포화 처리량 435.7 RPS → 월 약 11.45억 건 → $0.0001406 / 1,000건 (추정)
+- 개선 후: 480 RPS(시험 상한, 하한값) → 월 약 12.61억 건 → $0.0001276 / 1,000건 이하 (추정)
+- 같은 인프라 비용으로 처리량이 최소 10.2% 늘어 1,000건당 비용이 최소 9.2% 줄었다(하한). 원천 부하로 보면 API·DB까지 가는 요청이 1,000건당 1,000 → 약 1.0(L1 미적중)으로 줄어 워커 추가 없이 확장 여력이 생겼다.
+- 한계: 개선 후 포화점을 재지 않아 절감 폭은 하한값이다. 실제 절감은 이보다 크다.
+
+## 8. S2 종료
+- 부하종료 2026-12-11T15:45:18Z(00:45:18 KST). G-09: S1 잔여는 15분 이상 지난 01:00:18 KST 이후 착수(번레이트 15분 창 희석 방지).
+- 마지막 상태: cache_enabled=true · stale_enabled=false · VALKEY_BYPASS=false · HPA 활성(복제본 2) · upstream max_fails=3/fail_timeout=30s — S1 stale 비교의 "개선 전" 조건과 같다.
