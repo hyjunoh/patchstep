@@ -134,7 +134,9 @@ $ terraform -chdir=terraform plan -destroy -target=module.db_mariadb   # 사전 
   Plan: 0 to add, 0 to change, 2 to destroy.        # expunge = true (modules/db-mariadb/main.tf)
 
 ### 3-1. 백업 — 같은 시각에 시작한 15분 주기와 5분 주기 (본인 PC ~/dr-backup, 저장소 밖)
-# 시도 1~3은 더미 투입 시점이 백업 사이에 맞지 않아(사용자 터미널 cmd/PowerShell 차이, 토큰 조회 방법, Claude가 준 patch_version 형식 오류) 중단 — 파일은 ~/dr-backup/old/에 보관, 비교에 쓰지 않음.
+# 시도 1(19:51Z)·2(20:50Z)·3(20:56Z)은 더미 1이 다음 5분 백업 전에 들어가지 않아 중단 — 1·2: 정해진 시각에 사용자 투입 없음(Claude가 시각만 알리고 대기),
+#   3: 사용자 창이 cmd라 PowerShell 명령 실패 + Read-Host로 받으려던 X-Deploy-Token은 화면에 출력된 적이 없는 값(Claude 안내 오류). 파일은 ~/dr-backup/old/, 비교에 쓰지 않음.
+#   시도 4에서 Claude가 준 patch_version "9.9.1-dr"이 앱 정규식에 걸려 422 → "9.9.1"로 고쳐 같은 창 안(20:59:27Z)에 투입.
 # 시도 4(채택): t0 = 20:59:00Z
 $ bash scripts/backup.sh --runs 1 ~/dr-backup/r4-15m   # 15분 주기 1회차(다음 회차 예정 21:14:00Z — 그 전에 소실)
 [회차 1/1] backup_utc=20261211T205900Z 파일=patchstep-20261211T205900Z.sql.gz 크기=1316B sha256=OK rows=3 last_row_time="2026-12-10 07:44:09" data_sha256=3d8e9de896fe
@@ -143,7 +145,7 @@ $ bash scripts/backup.sh --runs 1 ~/dr-backup/r4-5m    # 5분 주기 1회차
 # 20:59:27Z 더미 1 POST /api/v1/manifest (사용자 터미널, X-Deploy-Token은 Secret에서 변수로만 읽음) → 201, 최신 9.9.1 확인
 $ bash scripts/backup.sh --runs 1 ~/dr-backup/r4-5m    # 5분 주기 2회차(t0+5분)
 [회차 1/1] backup_utc=20261211T210402Z 파일=patchstep-20261211T210402Z.sql.gz 크기=1387B sha256=OK rows=4 last_row_time="2026-12-11 20:59:27" data_sha256=ae261f9723c5
-# 21:04:2xZ 더미 2(9.9.2) POST → 201, 최신 9.9.2·파일 5건 확인 (21:04:23Z)
+# 더미 2(9.9.2) POST → 201(사용자 "2건 완료" 응답), 최신 9.9.2·파일 5건 확인 21:04:23Z (투입 시각은 21:04:04Z~21:04:23Z 사이)
 # 백업 .meta (PC 보관본)
 patchstep-20261211T205900Z.sql.gz.meta: rows=3 data_sha256=3d8e9de896fe01d7cb74f362b610a8d068e6f145673e215a74928f948652b752 backup_utc=20261211T205900Z
 patchstep-20261211T205902Z.sql.gz.meta: rows=3 data_sha256=3d8e9de896fe01d7cb74f362b610a8d068e6f145673e215a74928f948652b752 backup_utc=20261211T205902Z
@@ -161,7 +163,7 @@ $ bash scripts/ai-diagnose.sh S1-db "MariaDB VM 소실 알림 발화"   # 사람
   AI진단시작 21:06:57Z → AI진단완료 21:07:25Z (28초, exit 0) → scenarios/S1-outage/ai-diagnosis-1.md
 # 적중: 1순위 가설 "DB VM 소실 또는 닿지 않음(확신도 상)" = 실제 원인. 제안 런북 순서(VM 확인→백업 확인→plan·apply→restore.sh→sync-endpoints→검증)도 실제 절차와 같다.
 # 사람 재확인: 두 API 파드 manifest 503·/healthz 200 관찰은 PC 측 curl(502·000)·알림과 일치. 검증 항목 '/healthz "db"가 up'은 틀림 — 실제 정상값은 "ok".
-# 진단 시간 28초는 RTO에 포함되지만 진단과 병행해 plan을 먼저 시작하지는 않았다(사람 승인 뒤 21:07:00Z plan 완료).
+# 진단과 plan은 같은 사람 승인 1회로 병행 실행했다(plan 완료 21:07:00Z, 진단 완료 21:07:25Z) — 진단 28초가 복구 경로를 늦추지 않았다.
 
 ### 3-3. 복구 — plan · apply · restore.sh · sync-endpoints
 $ terraform -chdir=terraform plan -input=false -detailed-exitcode -out=<저장소 밖>/tfplan   # rc=2, 21:07:00Z

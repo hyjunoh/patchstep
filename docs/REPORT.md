@@ -6,7 +6,7 @@
 | 작성자 | `{{STUDENT_ID}}` `{{NAME}}` |
 | 공개 저장소 | `{{GITHUB_REPO_URL}}` |
 | 컨테이너 이미지 | `{{DH_USER}}/patchstep-api:<COMMIT_SHA>` |
-| 작성 상태 | **P3 완료분 — 1~3장 설계, 4장 4-1~4-8 Terraform 구현·P1 배포 실측 및 4-9~4-11(CI·Argo CD·접근 제어·AIOps 하네스), 5장 5-1~5-3(서비스 경로·관측 기반, S1-1 워커 급정지 전후 실측, 관측·SLO·알림 기반)** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 나머지 실측값은 P4~P5 수행 후 5~7장에 반영 예정) |
+| 작성 상태 | **P4-상 완료분 — 1~3장 설계, 4장 4-1~4-8 Terraform 구현·P1 배포 실측 및 4-9~4-11(CI·Argo CD·접근 제어·AIOps 하네스), 5장 5-1~5-6(서비스 경로·관측 기반, S1-1 워커 급정지 전후 실측, 관측·SLO·알림 기반, S2 부하·이중 캐시, S1-3·S1-4 파드 페일오버·Nginx stale 전후, S1 MariaDB VM 소실 RPO/RTO·AIOps 진단)** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 나머지 실측값은 P4-하~P5 수행 후 5~7장에 반영 예정) |
 
 ---
 
@@ -46,6 +46,9 @@
   - [5-1. 서비스 경로·관측 기반 동작 확인 (D-05)](#5-1-서비스-경로관측-기반-동작-확인-d-05)
   - [5-2. S1-1 워커 노드 급정지 — `worker_size` 1→2 전후 (D-06)](#5-2-s1-1-워커-노드-급정지--worker_size-12-전후-d-06)
   - [5-3. 관측·SLO·알림 기반 (D-08)](#5-3-관측slo알림-기반-d-08)
+  - [5-4. S2 성장 — 480 RPS 부하와 이중 캐시 전후 (D-10)](#5-4-s2-성장--480-rps-부하와-이중-캐시-전후-d-10)
+  - [5-5. S1-3·S1-4 파드 페일오버와 Nginx stale·upstream 전후 (D-07)](#5-5-s1-3s1-4-파드-페일오버와-nginx-staleupstream-전후-d-07)
+  - [5-6. S1 MariaDB VM 소실 — 오프사이트 백업 RPO와 복구 RTO, AIOps 진단 (D-07)](#5-6-s1-mariadb-vm-소실--오프사이트-백업-rpo와-복구-rto-aiops-진단-d-07)
 - [6. 시나리오 4종(S1·S2·S4·S5)·AI 활용](#6-시나리오-4종s1s2s4s5ai-활용)
 - [7. 비용·상용화·회고](#7-비용상용화회고)
 
@@ -805,7 +808,7 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 
 ## 5. 부하·페일오버·SLO·RPO/RTO 측정
 
-> 5-1·5-2는 P2 실측(2026-12-10), 5-3은 P3 실측(2026-12-10). 부하(S2)·S1-3/S4/S5 실측 및 RPO/RTO 절은 P4에서 추가한다.
+> 5-1·5-2는 P2 실측(2026-12-10), 5-3은 P3 실측(2026-12-10), 5-4~5-6은 P4-상 실측(2026-12-11 UTC, KST 12일). S4·S5 실측 절은 P4-하에서 추가한다.
 
 ### 5-1. 서비스 경로·관측 기반 동작 확인 (D-05)
 
@@ -851,8 +854,8 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 |---|---|---|---|
 | 기록(5개) | `sre:http_requests:rate5m`, `sre:http_errors:rate5m`, `sre:sli_availability:ratio_rate{5m,15m,1h}` | `/api/v1/.+` 5분 요청률·5xx 에러율(`or vector(0)`), 5m·15m·1h 가용성 SLI(`retention: 2d`로 30일 대신 1h 창) | — |
 | 기록(3개) | `sre:sli_latency_p95:seconds_rate5m`, `sre:valkey_hit:ratio_rate5m`, `sre:pod_transmit_bytes:rate1m` | `/api/v1/.+` 5분 p95 지연, Valkey `hit/(hit+miss)`(분자 `or vector(0)`), `patchstep` 파드별 1분 송신 B/s | — |
-| 알림 | `PatchstepAvailabilityBurnRateHigh` | 15m·5m 에러율 모두 `> 7.2%`(SLO 99.5% 번레이트 14.4배; 3분 장애 창에 맞춰 15m/5m 창 사용) | `1m` / 단위 시험(합성 시계열): `/api/v1` 전부 503 시작 20m → Firing **22m30s**(150초, `group_wait 10s` 별도) (장애 실측: **P4에서 측정**) |
-| 알림 | `PatchstepMariaDBHostDown` | `up{job="db-mariadb-node"} == 0 or absent(up{job="db-mariadb-node"})` | `30s` / 다음 수집 `≤ 30s` + `scrape_timeout ≤ 10s` + `for 30s` + 평가 `≤ 15s` + `group_wait 10s` ≈ **1.6분** (S1-3 실측: **P4에서 측정**) |
+| 알림 | `PatchstepAvailabilityBurnRateHigh` | 15m·5m 에러율 모두 `> 7.2%`(SLO 99.5% 번레이트 14.4배; 3분 장애 창에 맞춰 15m/5m 창 사용) | `1m` / 단위 시험(합성 시계열): `/api/v1` 전부 503 시작 20m → Firing **22m30s**(150초, `group_wait 10s` 별도) (장애 실측: S1-4 개선 전 주입 +123초 pending·**+183초 firing**, 5-5절·`evidence/S1-db-rpo-rto.txt` 2-6절) |
+| 알림 | `PatchstepMariaDBHostDown` | `up{job="db-mariadb-node"} == 0 or absent(up{job="db-mariadb-node"})` | `30s` / 다음 수집 `≤ 30s` + `scrape_timeout ≤ 10s` + `for 30s` + 평가 `≤ 15s` + `group_wait 10s` ≈ **1.6분** (S1 DB 소실 실측: T0+43초 pending·**T0+75초 firing**, 예상 1.6분 이내 — 5-6절·`evidence/S1-db-rpo-rto.txt` 3-2절) |
 | 알림 | `PatchstepEgressSpike` | 파드별 `rate(container_network_transmit_bytes_total{namespace="patchstep"}[1m]) > 1 MiB/s` (S2 피크 추정 최대 0.53 MB/s) | `30s` / S4 모의 송신 2 MiB/s 기준 임계 돌파 ~30s + `for 30s` + 평가 `≤ 15s` + `group_wait 10s` ≈ **1.5분**(목표 ≤ 2분; S4 실측: **P4에서 측정**) |
 
 - **단위 시험·적용·수집 주기 실측**: `promtool check rules` 11규칙 `SUCCESS`, `promtool test rules`(합성 시계열) **6그룹 전부 `SUCCESS`**(초기 3그룹: MariaDB 90s Firing·Egress 2 MiB/s 195s Firing 및 350 KB/s 미발화·BurnRate 22m30s 16.71%/24m 26.79% + 교차 검토 추가 3그룹: `MariaDB absent` 45s Firing·`Valkey allMiss=0`·`bypassOnly=[]`). 적용 후 Prometheus `/api/v1/rules` 11/11 `health=ok`·알림 3종 `inactive`(`evalTime 0.0028s`), Alertmanager는 `helm upgrade kps`(REVISION 2, 17초, 파드 재시작 0) 37초 뒤 `group_wait: 10s` 반영 및 `Watchdog` active로 수신 경로 확인, Grafana `ConfigMap/patchstep-slo-dashboard`(패널 11·PromQL 15) 사이드카 자동 로드 `200 OK`(화면 확인 후 5xx 1분 식 `or vector(0)`·축 범위 보완; `grafana` 컨테이너 메모리 `362Mi`, 1시간 최대 `392.6Mi / 512Mi` 약 77%, 초기 파드 합계 오독 정정). 교차 검토 반영(G-10 Valkey 분자 `or vector(0)`, G-14 MariaDB `absent`·`scrape_timeout 10s`) 재적용 67초 뒤 11/11 `health=ok` 확인. Prometheus targets API 실측 수집 주기: cAdvisor **`10s`**(timeout `10s`), `db-mariadb-node`·`edge-nginx-node` **`30s`**(timeout `10s`), `patchstep-api` **`15s`**(timeout `10s`).
@@ -862,14 +865,98 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 | 항목 | 측정 방법·창 | 실측값 | 목표·비고 |
 |---|---|---|---|
 | 엣지 경유 1초 주기 호출 | `/api/v1/manifest`·`/api/v1/worlds` 동시 10분(`s1-curl-loop.sh`) | 총 **1,150건**(각 575건), 비-200 **0건** | 엣지 p50 `20.5`/`21.0 ms`, p95 `40.1`/`36.6 ms` |
-| 가용성 SLI (`5m`·`15m`·`1h`) | PromQL(11:54:21Z) 및 10분 최솟값 | 모두 **`1`** (`min_over_time[10m] = 1`) | **SLO ≥ 99.5% 충족** (장애 시 변화는 P4에서 측정) |
+| 가용성 SLI (`5m`·`15m`·`1h`) | PromQL(11:54:21Z) 및 10분 최솟값 | 모두 **`1`** (`min_over_time[10m] = 1`) | **SLO ≥ 99.5% 충족** (장애 시 변화는 5-5 참조) |
 | 앱 처리 지연 p95 | `sre:sli_latency_p95:seconds_rate5m` | **`9.7 ms`** (`0.00968 s`, 10분 최대 `19.8 ms`) | 목표 `< 250 ms` 이내 |
 | Valkey L2 히트율 · 송신량 | `sre:valkey_hit:ratio_rate5m` · `sre:pod_transmit_bytes:rate1m` | 히트율 **`96.7%`**(`0.9665`) · 10분 최대 **`3.1 KB/s`/파드** | 송신 임계(`1 MiB/s`)의 약 1/335, 오탐 알림 **0건** |
-| VM `node_exporter` · 알림 | `up{job=~"edge-nginx-node\|db-mariadb-node"}` · `ALERTS` | VM 2대 `up=1` · `Patchstep.*` **0건** | S1·S4 실제 Firing·탐지 지연은 **P4에서 측정** |
+| VM `node_exporter` · 알림 | `up{job=~"edge-nginx-node\|db-mariadb-node"}` · `ALERTS` | VM 2대 `up=1` · `Patchstep.*` **0건** | S1 실측은 5-5·5-6 참조, S4는 **P4-하에서 측정** |
 
 - **알려진 한계**: 앱 지표 SLI는 앱 파드가 모두 죽으면 실패를 세지 못하므로(S1 워커 급정지) 엣지 `curl` 로그로 보완하며, P4-상에서 S2(480 RPS) 직후 S1(1~5 RPS)을 수행하면 15분 창 분모 희석으로 번레이트 알림이 지연될 수 있어 15분 이상 간격을 둔다(G-09).
 
 **AI 활용**: Gemini 호출 007이 `k8s/observability/grafana-dashboard.json` 초안을 작성했고(PromQL 15개 대조 일치), `slo-rules.yaml`·`kps-values.yaml`·단위 시험은 Claude가 단독 작성했다. Claude는 단위 시험 중 그룹 분리 흔들림을 적발해 단일 그룹으로 합쳤고, 적용 후 화면 확인에서 과제문 표의 5xx 식 `or vector(0)` 누락·축 범위·Grafana 메모리 오독을 정정했다. Gemini 교차 검토(호출 009, `docs/reviews/P3-gemini-review.md`)가 Valkey 전원 miss 빈 벡터(G-10)·MariaDB `absent` 및 `scrape_timeout` 누락(G-14)·S2 직후 15분 창 희석(G-09)을 적발해 반영했으며, G-10의 cAdvisor 수집 주기 30s 가정은 targets API 실측(`10s`)으로 기각했다.
+
+### 5-4. S2 성장 — 480 RPS 부하와 이중 캐시 전후 (D-10)
+
+근거: `evidence/S2-load-cache.txt` 0~8절, `scenarios/S2-growth/timeline.csv`, `docs/reviews/P4-gemini-review.md`, `terraform/variables.tf`, `k8s/patchstep/values.yaml`, `tests/k6-s2.js`, `ai-log.md` [P4].
+
+**측정 정의 (`evidence/S2-load-cache.txt` 0~1절, 교차 검토 014 H-03·H-04 고정)**: `loadtest` 네임스페이스 k6 Job(`grafana/k6:2.4.0@sha256:d41bb79c…a7e276`, `worker-1` `role=core-ops`)에서 `tests/k6-s2.js`를 실행했다. 부하는 `ramping-arrival-rate`로 `0→40→120→240→480 RPS`(각 1분) → `480 RPS` 3분 유지(피크) → 30초 감소, `maxVUs 120`(설계 `10→30→60→120 VU`를 VU당 초당 4요청으로 환산), 요청 `timeout 2s`, 경로 `/api/v1/manifest` 80%·`/api/v1/worlds` 20%다. 피크 창은 k6 컨테이너 실제 시작(`startedAt`) `+240초 ~ +420초`(근사값, 초기화 수 초 포함)로 두고 Prometheus는 창 끝 시각에서 `[180s]` 범위로 조회한다. 이중 캐시 히트율은 `(k6 피크 X-Cache-Status HIT + 앱 increase(patchstep_cache_requests_total{result="hit"})[피크 창]) / k6 피크 총 요청`으로 고정했다(k6 본문 `cache_source`는 L1 HIT에도 최초 원천 값이 남아 계산에서 제외). 사전 준비로 `VALKEY_BYPASS: "true"` 커밋(`fb12aea`)을 Argo CD로 동기화하고, `terraform.tfvars` `http_allowed_cidrs`에 워커 2대 `/32`를 추가(`edge_config_apply` 교체 5초, `2026-12-10T17:10:51Z~56Z`, Conftest 9/9)해 Calico `natOutgoing` 경유 80/tcp 통신을 열었다.
+
+**개선 전 결과와 병목 (`2026-12-11T15:01:28Z ~ 15:08:58Z`, 449.7초)**: `cache_enabled=false`·`stale_enabled=false`·`VALKEY_BYPASS=true`·replicas 2 고정(HPA 없음) 상태에서 피크 평균 **435.7 RPS**(목표의 90.8%, `dropped_iterations=7,981`, `Insufficient VUs` 경고), 피크 **p95 348.0 ms**(성공 응답만 p95도 348.0 ms, 목표 250 ms 초과), 실패율 **0.000%**(2xx 78,418건, 비200·연결실패 0건)로 임계값 미달(종료 코드 99)이었다. **계획 가설("DB CPU 포화")과 달리 실제 병목은 API 파드 CPU였다.** DB VM CPU는 피크 최대 **13.2%**(평균 12.5%)에 머문 반면, `patchstep-api` 파드 2개가 모두 CPU limit `500m`에 붙어 스로틀링(합 최대 **0.999 core**, 파드별 `0.500`/`0.499 core`, `kubectl top` 482~501m)됐다. 매 요청마다 DB 조회·HMAC 응답 서명·JSON 직렬화를 수행해 앱 CPU가 처리량 상한을 결정했다(앱 측 p95 `0.246 s`와 k6 p95 `0.348 s`의 약 100 ms 차이는 엣지·Envoy·대기열 구간으로 추정, 구간별 미분해). 부하 중 `patchstep` ns 송신 최대 `0.71 MB/s`(임계 `1 MiB/s` 미만, 알림 0건), 파드 재시작 0건.
+
+**개선 내용 및 개선 후 2회 결과 (`evidence/S2-load-cache.txt` 3~5절)**: ① GitOps(`k8s/patchstep/values.yaml` 커밋 `01c5a3f` push → Argo CD 약 208초 뒤 자동 동기화): `VALKEY_BYPASS: "false"`(L2 TTL 30s)와 `hpa.enabled: true`(min 2 / max 4 / CPU 50% of requests `100m`)를 반영했다. 전환 중 `min spec.replicas observed=2`(교차 검토 G-02 `ignoreDifferences` 확인), HPA `cpu: 5%/50%` 수집 정상. ② Terraform(`terraform/variables.tf` `cache_enabled` default `false → true`, 같은 커밋 `01c5a3f` — 교차 검토 H-06): `plan`은 `edge_config_apply` 교체 1건(인스턴스·CKS no-op), Conftest **9/9 통과**, `apply` 6초(`15:20:06Z~12Z`)로 `proxy_cache_valid 200 15s`·`proxy_cache_lock on`을 적용(`stale_enabled=false` 유지)하고 엣지 `MISS→HIT→EXPIRED`와 앱 Valkey `miss 2·hit 1`을 확인했다. 이후 안정화 반복까지 **2회 측정**(1회차 `15:22:01Z~15:29:31Z`, 2회차 `15:37:39Z~15:45:09Z`) 모두 Job Complete·임계값 전부 `PASS`로 재현성을 확인했다(종료 `15:45:18Z` 뒤 15분 이상 대기 후 S1 착수 — G-09).
+
+| 지표 (피크 3분 기준) | 목표 | 개선 전 | 개선 후 1회차 | 개선 후 2회차 | 판정 |
+|---|---|---|---|---|---|
+| 피크 평균 RPS (`dropped_iterations`) | 480 | 435.7 (`7,981`) | **480.0** (`0`) | **480.0** (`0`) | **충족** |
+| 피크 p95 지연 (k6) | < 250 ms | 348.0 ms | **1.9 ms** | **1.9 ms** | **충족** |
+| 피크 실패율 | < 0.5% | 0.000% | **0.000%** | **0.000%** | **충족** |
+| 이중 캐시 히트율 (L1+L2) | ≥ 92% | 0% | **99.97%** (L1 99.89%) | **99.96%** (L1 99.90%) | **충족** |
+| DB VM CPU 최대 (평균) | — | 13.2% (12.5%) | 4.7% (1.1%) | 4.5% (1.0%) | — |
+| API 파드 CPU 합 최대 | — | 0.999 core (포화) | 0.011 core | 0.010 core | — |
+| DB 조회 (Valkey miss) / 요청 1,000건 | — | 1,000 | 0.27 | 0.27 | — |
+| HPA 복제본 (`min 2 / max 4`) | 2~4 | 2 (HPA 없음) | 2 (확장 없음) | 2 (확장 없음) | 한계 |
+
+- **판정 및 요청 1,000건당 비용(추정·하한값)**: 피크 480 RPS·p95 < 250 ms·실패율 < 0.5%·이중 캐시 히트율 ≥ 92% **목표 4개를 모두 충족**했다(개선 후 480 RPS는 시험 상한이지 포화점이 아니므로 처리 용량은 "480 RPS 이상"으로 표기). 비용 산출식 `월 비용 / (지속 처리량 RPS × 730 h × 3,600 s / 1,000)`에 계획 시점 추정 월 비용(상시 8/16 구성 약 `$160.94/월`, **추정**)을 대입하면 개선 전 `435.7 RPS`(월 약 11.45억 건)는 **`$0.0001406 / 1,000건`(추정)**, 개선 후 `480.0 RPS`(시험 상한, 월 약 12.61억 건)는 **`$0.0001276 / 1,000건 이하`(추정)**로 동일 인프라에서 처리량 최소 `+10.2%`, 1,000건당 비용 최소 **`-9.2%`(하한값)** 감소했다(포화점 미측정이라 실제 절감은 더 큼).
+- **한계**: ① **HPA 미확장** — L1이 피크의 99.89~99.90%를 흡수해 앱 도달 부하가 초당 약 0.5건(API CPU `4~6%/50%`)에 그쳐 `SuccessfulRescale`이 없었다(H-03 예상 일치; HPA 임계 인위 조정 없음). 설정·지표 수집 정상(`TARGETS <unknown>` 해소)까지만 증명하고 확장은 미실측으로 둔다. ② **k6 코로케이션 경합** — k6가 `worker-1`에서 API 1·Envoy 1·Valkey·관측 스택·Argo CD와 같은 노드를 쓴다(H-01). 다만 k6 CPU는 개선 전 최대 278m(limit `1000m`의 28%)·개선 후 최대 295m, `worker-1` 메모리는 65~70%(가드 85% 미만)로 발생기 포화는 없었다. ③ **비용 단가 잠정성** — 공식 클라우드 단가 기반 FinOps 확정은 P6(7장)에서 수행한다.
+
+**AI 활용**: Gemini 호출 013이 `tests/k6-s2.js`·`tests/k6-job.yaml`·`scripts/s2-run-k6.sh`·`mark.sh` 라벨 초안을 작성했고, Claude가 `--no-usage-report`·성공 응답만 피크 p95·이미지 digest 고정·`Request Failed` 경고 요약 함수를 보완했다(`ai-log.md` [P4]). Claude의 `cloud-init.tftpl`·`VALKEY_BYPASS`·k6 수정분은 Gemini 교차 검토(호출 014, `docs/reviews/P4-gemini-review.md`, 채택 8·부분 4·기각 0)를 거쳐 k6 CPU limit `1000m`·코로케이션 주석(H-01), 이중 캐시 히트율 식(H-03), 컨테이너 `startedAt` 피크 창(H-04), `cache_enabled` `.tf` default 커밋(H-06), `after` 2회 안정화 반복(H-07)을 적용 전 반영했다.
+
+### 5-5. S1-3·S1-4 파드 페일오버와 Nginx stale·upstream 전후 (D-07)
+
+근거: `evidence/S1-db-rpo-rto.txt` 1~2절, `scenarios/S1-outage/timeline.csv`, `terraform/variables.tf`, `ai-log.md` [P4].
+
+**S1-3 파드 페일오버 (`evidence/S1-db-rpo-rto.txt` 1절)**: S2 이후 L1 캐시가 켜져 있으므로, `proxy_cache_bypass $arg_nocache`(`X-Cache-Status: BYPASS`)로 L1을 건너뛰어 실제 앱 파드까지 도달하는 `/api/v1/manifest?nocache=1` 경로(1초 주기, `--max-time 2`)로 측정했다. `patchstep-api` 2파드(`worker-1`·`worker-2` 각 1, `PDB minAvailable: 1`) 상태에서 `2026-12-11T16:00:42Z`(timeline 주입 `16:00:41Z`)에 `worker-2` 파드를 삭제하자 대체 파드(`worker-2`) Ready까지 **7.8초**(`16:00:49Z`, 목표 **< 30초 충족**) 걸렸다. `16:00:22.009Z ~ 16:02:21.810Z`(119.8초) 동안 115건 전부 **`200/BYPASS`(실패 0/115**, 최대 응답 `0.094초`)로, 삭제 대상 파드가 종료 신호와 함께 엔드포인트에서 빠져 무중단이 유지됐다.
+
+**S1-4 Nginx `stale`·`upstream` 전후 비교 (`evidence/S1-db-rpo-rto.txt` 2절)**: 같은 3분 장애 창(`POST /fault_injection {"mode":"error","scope":"all","duration_s":180}`, Valkey `fault:global`로 API 2파드 모두 `/api/v1/*` 503)에서 캐시 대상 `/api/v1/manifest`를 1초 주기 약 260초 호출했다. `HTTPRoute`가 `/fault_injection`을 노출하지 않으므로 `kubectl -n patchstep port-forward svc/patchstep-api 18000:8000`으로 주입하고, HTTP `200` + 응답 `expires_at` 확인 시에만 `timeline.csv`에 `주입`을 기록했다. 개선 전 1차 시도(`16:05:00Z`)는 Claude 절차 오류로 엣지(80) 경유 주입을 보내 HTTP `404`였는데도 확인 없이 진행해 장애가 주입되지 않았으며(248건 전부 200), `[무효]` 표기와 `curl-stale-before-invalid.log`로 분리해 비교에서 제외했다. 개선은 `terraform/variables.tf` 기본값 3개(`stale_enabled` `false→true`, `upstream_max_fails` `3→1`, `upstream_fail_timeout` `"30s"→"5s"`, `.tf` 커밋 `16625be`)를 변경해 반영했다. `plan`은 `edge_config_apply` 교체 1건(VM·CKS 변경 0건), Conftest **9/9 통과**, `apply` 성공(`rc=0`) 후 `nginx -T`에서 `max_fails=1 fail_timeout=5s`·`proxy_cache_use_stale`·`proxy_cache_background_update on`과 예열(`STALE→HIT`)을 확인했다.
+
+| 항목 (같은 3분 장애 창, `/api/v1/manifest` 1초 주기) | 개선 전 (`stale off`, `3/30s`, 주입 `16:11:26.882Z`) | 개선 후 (`stale on`, `1/5s`, 주입 `16:24:02.157Z`) |
+|---|---|---|
+| 장애 창 요청 (`0~180초`) | 169 | 171 |
+| 장애 창 실패 (비 200) | 158 (93.5%) | **0 (0.0%)** |
+| 장애 창 응답 구성 | `HIT 11 · 502 153 · 503 5` | **`HIT 10 · STALE 161`** |
+| 창 종료 뒤 실패 | 21 (`+201.9초`까지) | **0** |
+| 사용자 체감 중단 시간 | 190.5초 (`16:11:39.347Z ~ 16:14:49.886Z`) | **0초** (창 내 200 중앙값 `0.0135초`·최대 `0.074초`) |
+| API가 받은 5xx (180초 증가량) | 14.3 | 61.1 |
+
+- **해석**: ① 개선 전(`3/30s`)은 주입 `+12.5초`까지 남은 L1 캐시만 `HIT`된 뒤, 두 upstream이 503을 3회 내면 30초간 제외(`no live upstreams` → `502`)됐다. 장애 종료 뒤에도 마지막 `fail_timeout 30s`가 끝날 때까지 약 22초(`+201.9초`까지) 502가 21건 더 이어졌고, `stale`이 꺼져 캐시에 남은 직전 응답을 내주지 못했다. ② 개선 후 API 5xx 증가량이 더 큰 것(`14.3`→`61.1`)은 `1/5s`와 백그라운드 갱신으로 엣지가 원천 회복을 더 자주 재시도했기 때문이며(개선 전에는 30초씩 upstream을 내려 원천 요청 자체가 적음), 원천 부하는 여전히 초당 1건 미만이다. 실패 158→0·`STALE` 161건으로 **D-07 기준을 통과**했다.
+- **번레이트 알림(`PatchstepAvailabilityBurnRateHigh`) 관찰 (`evidence/S1-db-rpo-rto.txt` 2-6절)**: 개선 전은 `pending 16:13:30Z`(주입 `+123초`) → `firing 16:14:30Z`(`+183초`) ~ `16:19:00Z`로, `for: 1m`과 5분 창 지연 때문에 장애 창 종료 무렵 통지됐다(교차 검토 G-09 일치). 개선 후에도 사용자 실패가 0건인데 `pending 16:24:30Z`(`+28초`) → `firing 16:25:30Z`(`+88초`) ~ `16:33:00Z`로 알림이 울렸다. SLI가 원천(API 파드) 기준이라 엣지가 보낸 소수의 백그라운드 갱신이 전부 503이면 원천 가용성이 0%로 계산되기 때문이다(원천 장애 자체는 맞으나 사용자 체감과는 괴리 — 엣지 로그 기반 사용자 SLI 분리 후보). 또한 개선 후 시험이 개선 전 약 13분 뒤라 15분 창에 개선 전 실패가 남아(`ratio_rate15m = 0.333`) 개선 후 알림 시각은 동일 조건 비교가 아닌 참고값으로만 쓴다.
+- **한계**: `proxy_cache_use_stale`에는 응답 시간 상한이 없어 장애 중 새 패치를 배포하면 복구될 때까지 직전 캐시된 옛 매니페스트가 반환된다(잔존 위험).
+
+**AI 활용**: Claude가 S1-4 개선 전 1차에서 엣지 경유 `POST /fault_injection` 404 절차 오류를 냈으나, 실패 0건 모순을 자체 점검에서 적발해 `timeline.csv`에 `[무효]`를 남기고 `port-forward`·HTTP 200/`expires_at` 확인 절차로 바로잡았다(`ai-log.md` [P4]).
+
+### 5-6. S1 MariaDB VM 소실 — 오프사이트 백업 RPO와 복구 RTO, AIOps 진단 (D-07)
+
+근거: `evidence/S1-db-rpo-rto.txt` 3절, `scenarios/S1-outage/timeline.csv`, `scenarios/S1-outage/ai-diagnosis-1.md`, `ai-log.md` [P4].
+
+**백업 방식과 사전 준비 (`evidence/S1-db-rpo-rto.txt` 3-0~3-1절)**: `ai-reader` 2시간 토큰을 재발급(`2026-12-11T19:50Z`, `can-i` 기대값 일치, `get secrets`는 사람이 별도 터미널에서 확인)하고 `plan -destroy -target=module.db_mariadb`(2 to destroy, `expunge=true`)를 사전 확인했다. 백업은 본인 PC(`~/dr-backup`, 저장소 밖)에서 `scripts/backup.sh`로 DB VM의 root 래퍼 `patchstep-db-backup`을 SSH 호출해 `.sql.gz`·`.sha256`·`.meta`(행 수·`data_sha256`)를 회수·검증한다. 같은 시작 시각(`t0 = 20:59:00Z`)에서 15분 주기(`20:59:00Z`, rows=3)와 5분 주기(`20:59:02Z` rows=3 → 더미 1 `9.9.1` 투입 `20:59:27Z` → `21:04:02Z` rows=4, `data_sha256=ae261f9723c5…` → 더미 2 `9.9.2` 투입, 확인 `21:04:23Z`)를 수행했다. 시도 1~3은 더미 1이 다음 5분 백업 전에 들어가지 않아 무효(`~/dr-backup/old/` 보관)로 하고 시도 4를 채택했다 — 시도 1·2는 Claude가 투입 시각만 알리고 기다리는 방식이라 사용자 투입이 없었고, 시도 3은 사용자 창이 cmd라 PowerShell 명령이 실패한 데다 `Read-Host`로 받으려던 `X-Deploy-Token`이 화면에 출력된 적 없는 값이었다(Claude 안내 오류). 시도 4에서도 Claude가 준 `patch_version` `9.9.1-dr`이 앱 정규식에 걸려 422가 났으나 같은 창 안에 `9.9.1`로 고쳐 투입했다.
+
+**소실·감지·AI 진단·복구 타임라인 (`evidence/S1-db-rpo-rto.txt` 3-2~3-6절, 2026-12-11 UTC)**
+
+| 구간 | 시각 (UTC) | T0 기준 | 상세 |
+|---|---|---|---|
+| T0 `destroy` 시작 | `21:04:29.664Z` | `0` | `terraform destroy -target=module.db_mariadb` (`expunge=true`) |
+| `destroy` 완료 | `21:04:45Z` | `+16초` | `2 destroyed` (VM 15초, `db_firewall_policy` 0초) |
+| 사용자 첫 실패 | `21:04:47.556Z` | `+18초` | `/api/v1/manifest?nocache=1` 1초 `curl` 첫 비-200(`000`) |
+| 알림 `pending` / `firing` | `21:05:13Z` / `21:05:44Z` | `+43초` / `+75초` | `PatchstepMariaDBHostDown` (`T0+2.5분` 내 발화, 대체 경로 불필요) |
+| AI 진단 (`S1-db` 1/2회) | `21:06:57Z ~ 21:07:25Z` | `+2분 28초 ~ +2분 55초` | `ai-diagnose.sh` **28초** (`exit 0`, 상한 120초) |
+| `plan` 완료 | `21:07:00Z` | `+2분 30초` | `2 to add`, Conftest **9/9 통과** |
+| `apply` | `21:07:53Z ~ 21:08:15Z` | `+3분 24초 ~ +3분 45초` | VM 생성 22초, `2 added` |
+| `restore.sh` (`MATCH`) | `21:08:20Z ~ 21:09:56Z` | `+3분 50초 ~ +5분 27초` | 96초, 로컬 `sha256` OK·`.meta` 대조 `rows=4/4` 일치 |
+| `sync-endpoints.sh` | `21:10:01Z ~ 21:10:08Z` | `+5분 31초 ~ +5분 39초` | 7초, 단계 1·2·3·5 성공(`endpoints/db-mariadb-node` `unchanged`) |
+| 첫 200 (시드 데이터) | `21:09:54Z` | `+5분 24초` | 복원 완료 전 새 VM 초기 시드 3행 노출(아래 발견 참조) |
+| **T1 복원 데이터 확인(보수적)** | `21:11:23Z` | **`+6분 53초`** | `9.9.1` 포함 4행 확인(`21:10:4xZ` 이전 확인, 정정 행 채택) |
+
+**RPO 비교 및 무결성 (`evidence/S1-db-rpo-rto.txt` 3-6절)**
+
+| 백업 주기 | 마지막 백업 (소실 전 UTC) | 실측 RPO (`T0 − 백업`) | 최악 RPO | 손실 데이터 |
+|---|---|---|---|---|
+| 15분 | `20:59:00Z` | `5분 29.7초` | `15분` | 더미 2건 (`9.9.1`·`9.9.2`) |
+| **5분** | `21:04:02Z` | **`27.7초`** | **`5분`** | 더미 1건 (`9.9.2`, 백업 뒤 투입) |
+
+- **RTO·RPO·무결성·사용자 중단 판정**: 사람 승인 대기(알림 뒤 진단·`plan` 승인 약 38초, `apply` 승인 약 25초)를 포함한 **RTO는 6분 53초(≤ 10분 충족)**, **5분 주기 RPO는 27.7초(최악 5분 ≤ 5분 충족)**다(15분 주기 실측 5분 29.7초는 소실을 `t0+5분`에 둔 결과이므로 주기 비교는 최악 RPO·손실 건수로 본다). `restore.sh` 복원 후 행 수·데이터 해시가 백업 `.meta`와 **100% 일치**(`rows=4/4`, `data_sha256=ae261f9723c5…`, `last_row_time="2026-12-11 20:59:27"`)했다. 첫 200(`21:09:54Z`)은 시드 데이터였고 실제 복원 데이터 첫 확인 시각(`21:10:21Z~21:10:45Z` 사이)을 초 단위로 남기지 못해 `timeline.csv` 정정 행(`21:11:23Z`)을 보수적 T1으로 잡았다. 사용자 관점 `curl`(`/api/v1/manifest?nocache=1`, 402건: `000` 26·`502` 200·`200` 176) 중단 시간은 **306.5초**(`21:04:47.556Z ~ 21:09:54.010Z`, L1 우회 경로라 원천 가용성에 가까움)였다.
+- **발견(새 VM 시드 데이터 노출)과 개선 후보 (`evidence/S1-db-rpo-rto.txt` 3-5절)**: 새 VM이 이전과 같은 사설 IP를 받고 `cloud-init`이 초기 시드 3행(`1.0.0`·`1.0.1`·`1.1.0`)으로 MariaDB를 띄우자, API 파드가 `restore.sh` 완료(`21:09:56Z`) 전인 `21:09:54Z`부터 자동 연결해 200을 반환했고 Valkey L2(30초)가 그 시드 값을 `21:10:21Z`까지 유지했다. 개선 후보(미적용): ① 복구 모드에서 `cloud-init` 시드를 끄거나 `restore` 전까지 `ufw` 3306 차단 ② `restore` 직후 Valkey `manifest` 키 삭제 ③ 복구 검증에 "최신 버전 = 백업 `.meta` `last_row` 기준" 추가.
+- **AIOps 진단 결과 (`scenarios/S1-outage/ai-diagnosis-1.md` 사람 재확인 절)**: `claude -p`(1/2회)가 **28초** 만에 1순위 가설 "DB VM 소실 또는 닿지 않음(확신도 상)"을 **적중**시켰고(조치 실행 0건, 권한 밖 항목 분리 기재), 두 API 파드 503·`/healthz` 200 근거와 복구 런북 1~6단계 순서가 실제 절차와 일치했다. 다만 사람 재확인에서 **틀린 항목 1건**(검증 6번 `/healthz` `"db"` 값을 `"up"`으로 기재 — 실제 정상값은 `"ok"`)과 **놓친 위험 1건**(같은 IP 재생성 VM의 시드 데이터에 `restore` 전 연결돼 200을 낼 위험)이 확인됐다.
+
+**AI 활용**: Gemini 호출 015가 `scripts/backup.sh`·`scripts/restore.sh` 초안을 작성했고 Claude는 `shellcheck` 2건(SC2029·SC2329) 억제 주석만 보완했다(`ai-log.md` [P4]). 장애 중 AIOps `claude -p`(1/2회)가 28초 만에 원인을 적중했으나 `/healthz` 값 오기와 시드 노출 누락을 사람 재확인으로 보완했고, 준비 중에는 Claude의 더미 투입 안내 방식·오류(시각 통보 후 대기, 터미널 종류 미확인, 토큰 입력 안내, 버전 형식)로 백업 시도 1~3이 무효가 되어 시도 1 시작(19:51Z)부터 시도 4(20:59Z)까지 약 68분이 더 걸렸다.
 
 ## 6. 시나리오 4종(S1·S2·S4·S5)·AI 활용
 
