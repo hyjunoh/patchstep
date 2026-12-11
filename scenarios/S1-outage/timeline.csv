@@ -16,3 +16,9 @@ time_utc,label,note
 2026-12-11T16:14:28Z,완화,S1-4 stale 비교 개선 전 2차: 장애 창 180초 종료(Valkey 키 자동 만료)
 2026-12-11T16:24:02Z,주입,S1-4 stale 비교 개선 후: port-forward POST /fault_injection error all 180s 응답 200 (cache on, stale on, max_fails=1/5s)
 2026-12-11T16:27:21Z,완화,S1-4 stale 비교 개선 후: 장애 창 180초 종료(Valkey 키 자동 만료 16:27:02Z)
+2026-12-11T21:04:29Z,주입,S1-DB: T0 MariaDB VM 소실 terraform destroy -target=module.db_mariadb 시작(15분 백업 20:59:00Z·5분 백업 21:04:02Z, 더미 9.9.1·9.9.2 추가 뒤)
+2026-12-11T21:06:19Z,감지,S1-DB: PatchstepMariaDBHostDown firing(pending 21:05:13Z, T0+43초 / firing 확인 21:05:44Z, T0+75초)
+2026-12-11T21:06:57Z,AI진단시작,S1-db #1
+2026-12-11T21:07:25Z,AI진단완료,S1-db #1 exit=0(완료)
+2026-12-11T21:10:21Z,복구,S1-DB: T1 API /api/v1/manifest 200 복귀(restore MATCH rows=4, sync-endpoints 성공)
+2026-12-11T21:11:23Z,복구,S1-DB: 정정 — 21:10:21Z 응답은 새 VM 초기 시드 3행(Valkey 캐시), 복원 데이터(9.9.1 포함 4행)는 21:10:4x 이전 확인 → T1은 보수적으로 이 행

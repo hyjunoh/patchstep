@@ -278,3 +278,17 @@
 - 확인 방법: 측정 결과(비 200 0건)와 기대(장애 창 실패) 모순 → 주입 명령 출력에서 404 확인 → `k8s/patchstep` HTTPRoute 규칙 대조
 - 판정: **틀림**(절차 오류, 서비스·데이터 영향 없음, 측정 약 4분 손실)
 - 무엇을 어떻게 고쳤는가 & 재발 방지: timeline 2행에 `[무효]` 접두어와 사유를 달고 로그를 `curl-stale-before-invalid.log`로 이름을 바꿔 남겼다(증거 2-1절). 재시도부터 `kubectl -n patchstep port-forward svc/patchstep-api 18000:8000` 경유로 바꾸고, "HTTP 200이고 응답에 `expires_at`이 있을 때만 '주입' 기록, 아니면 중단"하는 확인을 명령 안에 넣었다. 장애 주입 명령은 앞으로 모두 성공 조건을 먼저 확인한 뒤 기록한다.
+
+### [P4] AIOps 진단 S1-db 1회 — MariaDB VM 소실 (2026-12-12 06:06 KST)
+- 사용 모델: Claude Code `claude -p`(ai-reader 2시간 토큰, `aiops/` 하네스, 1/2회, 상한 120초) → Claude(본 세션) 명령 재확인
+- AI 결과 요약: 1순위 가설 "DB VM 소실 또는 닿지 않음(확신도 상)", 근거로 두 API 파드 manifest 503·`/healthz` 200·이벤트 없음·`Endpoints/mariadb` 그대로. 런북 제안 7단계(VM 확인→백업 확인→plan·apply→restore.sh→sync-endpoints→검증→사후). 권한 밖 항목(VM 상태·Prometheus·Envoy·노드)을 "확인하지 못한 것"으로 따로 적었다. 조치 실행 0건.
+- 확인 방법: 실제 원인(destroy, T0)·Prometheus 알림 시각·PC 측 curl 로그와 대조, 제안 단계를 실제 명령으로 실행해 결과 확인, 앱 코드의 `/healthz` 응답 형식 대조
+- 판정: **대체로 맞음**(원인 적중, 진단 28초) — 틀린 항목 1건: 검증 기준 `"db": "up"`(실제 `"ok"`). 놓친 위험 1건: 같은 IP로 재생성된 VM의 시드 데이터에 restore 전 연결(실제 발생).
+- 무엇을 어떻게 고쳤는가 & 재발 방지: `ai-diagnosis-1.md`에 사람 재확인 절 추가, T1을 "복원 데이터 확인" 시각으로 보수적으로 잡음(증거 3-5·3-6). 재발 방지 후보: 진단 지시서에 앱 `/healthz` 응답 형식을 넣고, 런북 검증 항목에 "최신 버전 = 백업 .meta" 확인을 추가(P5 런북 갱신 때 반영).
+
+### [P4] Claude 안내 오류 — S1 DB 더미 manifest 투입 명령 3건 (2026-12-12 05:51~05:59 KST)
+- 사용 모델: Claude(사용자 터미널용 명령 작성) / 적발: 사용자 실행 결과(오류 메시지)
+- AI 결과 요약: ① 사용자 터미널 종류를 확인하지 않고 bash 명령을 줬고, PowerShell 요청 뒤에는 명령 프롬프트(cmd)에서 실행돼 실패 ② `Read-Host`로 X-Deploy-Token을 입력받게 했으나, 토큰은 P2에서 `create-app-secret.sh`가 난수로 만들어 화면에 출력한 적이 없어 사용자가 값을 알 수 없었다 ③ `patch_version`을 `9.9.1-dr`로 줘 앱 검증(`^[0-9]+\.[0-9]+\.[0-9]+$`)에서 422.
+- 확인 방법: 사용자 출력(`'$s'은(는) 내부 또는 외부 명령…`, `unauthorized`, `string_pattern_mismatch`)과 `app/main.py` `ManifestCreate`·`scripts/create-app-secret.sh` 대조
+- 판정: **틀림**(안내 오류 3건, 데이터 영향 없음 — 거부된 요청은 저장되지 않음). 백업 시도 1~3이 시점 불일치로 무효가 되어 약 1시간 지연.
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 토큰은 사용자 PowerShell에서 Secret을 변수로만 읽고 길이만 출력, 투입은 한 줄 명령, 버전은 `9.9.1`·`9.9.2`. 사용자에게 줄 명령은 PowerShell 한 줄 기준으로 쓰고, API 요청 본문은 앱 스키마와 먼저 대조한다. 시점이 중요한 단계는 대화로 차례를 주고받는다("1건 완료" 확인 뒤 다음 백업).

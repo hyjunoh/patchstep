@@ -110,7 +110,9 @@
 - [x] S1-4 개선 전(stale off, max_fails 3/30s): 1차는 엣지 경유 주입 404로 **무효**(Claude 절차 오류, timeline `[무효]`·로그 이름 변경·ai-log) → 2차 port-forward 주입(01:11:27 KST): 장애 창 실패 158/169(93.5%), 창 종료 뒤 502 21건(+201.9초까지), 중단 190.5초, 번레이트 알림 pending +123초·firing +183초
 - [x] stale 개선 `.tf` default(`stale_enabled` true, `upstream_max_fails` 1, `upstream_fail_timeout` 5s) + curl 로그 `x_cache_status` 열·`s1-summary.py` 조합 집계·백업/복구 래퍼(Gemini 015) → 커밋 `16625be`·push → plan(`edge_config_apply` 교체 1건)·Conftest 9/9 → apply(rc=0) → `nginx -T` 확인·plan 폴더 삭제
 - [x] S1-4 개선 후(01:24:02 KST 주입, 사람 승인): 장애 창 실패 **0/171**(HIT 10·STALE 161), 창 종료 뒤 0 → **D-07 stale 전후 감소 통과**. 알림은 개선 후에도 울림(원천 SLI라 사용자 실패 0이어도 firing, 15분 창에 개선 전 실패 잔존 — 알림 시각은 참고값). → `evidence/S1-db-rpo-rto.txt` 1~2절
-- [ ] S1 DB VM 소실: 사람 diff(`backup.sh`·`restore.sh`) → `ai-reader` 토큰 재발급(승인) → 백업 15분·5분 주기 → 더미 manifest 2건(사용자 터미널, X-Deploy-Token) → T0 → `terraform destroy -target=module.db_mariadb`(승인) → 알림 → `ai-diagnose.sh S1-db` 1회(카운터 0/2) → plan·apply(승인) → `restore.sh` → `sync-endpoints.sh --mode=workers` → T1·해시 대조 → 증거 3절 → 컷 3(후반) 한 줄 알림
+- [x] S1 DB VM 소실(2026-12-12 05:50~06:11 KST, 단계마다 사람 승인): `ai-reader` 재발급·can-i 5종 → 15분·5분 주기 백업(시도 1~3은 더미 투입 시점 불일치로 무효 — Claude 안내 오류 3건, ai-log) → 시도 4: t0 20:59:00Z, 더미 9.9.1 → 5분 #2(21:04:02Z, rows 4) → 더미 9.9.2 → **T0 21:04:29.664Z** destroy(2 destroyed) → `PatchstepMariaDBHostDown` pending +43초·firing +75초 → **AI 진단 1회(28초, 원인 적중, 카운터 1/2)** → plan(2 to add)·Conftest 9/9 → apply(22초) → `restore.sh` MATCH rows 4/4(96초) → `sync-endpoints` 7초 → **T1(보수적) 21:11:23Z, RTO 6분 53초 ≤ 10분**, **5분 주기 RPO 27.7초**(15분 주기 5분 29.7초·최악 15분), 사용자 중단 306.5초 → `evidence/S1-db-rpo-rto.txt` 3절 (D-07 완료)
+  - 발견: 같은 IP로 재생성된 VM의 cloud-init 시드(3행)에 API가 restore 전에 붙어 21:09:54Z부터 200(옛 데이터, Valkey 30초 유지) → T1을 "복원 데이터 확인"으로 잡음. 개선 후보(P5 런북): 복구 모드 시드 끄기 또는 restore 전 3306 차단, restore 뒤 Valkey manifest 키 삭제, 검증에 "최신 버전 = .meta"
+- [ ] REPORT S2·S1 절(Gemini 초안 후보: 전후 비교표·병목 정정·HPA 한계·stale 알림 원천 SLI 한계·DB 시드 노출) → P4-상 종료 → 컷 3(후반) 한 줄 알림 → P4-하
 - REPORT S2 절(전후 비교·병목 정정·HPA 한계)은 S1 잔여와 함께 P4-상 끝에 작성(Gemini 초안 후보).
 - S2 측정 정의(H-03 고정): 이중 캐시 히트율 = `(k6 피크 X-Cache-Status HIT + 앱 increase(patchstep_cache_requests_total{result="hit"}) 피크 창) / k6 피크 총 요청`. k6 `cache_source`는 L1 HIT에도 원천 값이 남아 계산에서 뺀다. 피크 창 = k6 컨테이너 시작 +240~+420초(근사). 요청 1,000건당 비용은 P6에서 확정(계획 추정 단가 ÷ 실측 지속 처리량), S2 증거에는 달성 RPS·성공 RPS·계산식을 남긴다.
 
@@ -134,7 +136,7 @@
 ## 미결 선택 (사용자 결정 대기, 급하지 않음)
 - Harness²(harness-kit) 방침 쪽 정렬 옵션 — 현재 구조 유지 중: (a) Gemini에 정적 검사 명령만 fullmatch로 허용(자기 점검 루프), (b) Gemini 지침을 보호 파일 `AGENTS.md`로 이동(agy 네이티브 로드). 설치된 `/harness` 스킬 사본이 키트보다 옛 버전(작업자 기본값 표기 불일치) → 쓸 계획이면 키트 `setup.py` 재실행.
 - `{{STUDENT_ID}}`·`{{NAME}}` 값: P7 zip 이름용. 2026-12-11 사용자가 대화로 전달했으나 저장소·메모에는 기록하지 않는다(M-14) → P7에서 다시 받는다.
-- GitHub Actions Secret `DOCKERHUB_TOKEN`: 사용자 등록 완료(2026-12-11). 이 PC에 `gh` CLI가 없어 Claude는 이름을 확인하지 못함 → S5 수동 푸시 때 로그인 단계 성공으로 확인.
+- ~~GitHub Actions Secret `DOCKERHUB_TOKEN` 이름 미확인~~ → 사용자 `gh` CLI 설치(2.106.1, 2026-12-12) 뒤 `gh secret list`로 이름 `DOCKERHUB_TOKEN` 확인(값 미조회), 워크플로 참조 `secrets.DOCKERHUB_TOKEN`과 일치. CI 상태도 `gh run list`로 조회 가능.
 
 ## 세션 인계 메모 (P3 → P4, 2026-12-11 01:42 KST)
 - 현재: P3 완료·컷 3(전반) 통과 뒤 **P4-상 착수 직후 중단**(사용자: P4는 새 세션에서 진행). HEAD `2322847`(origin/main 동기). 미커밋: Gemini 013 초안 4개(`tests/k6-s2.js`·`tests/k6-job.yaml`·`scripts/s2-run-k6.sh` 신규, `scripts/mark.sh` 라벨 `부하시작|부하종료` 추가)와 이 파일. 클러스터·VM·Terraform 변경 없음. AIOps 카운터 S1-db 0/2·S4-egress 0/2.
@@ -179,5 +181,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P4-상 진행 중(위 "P4 진행 상세"의 미완료 항목 순서). S2 완료(2026-12-12 00:45 KST)·S1 파드 페일오버·stale 전후 완료(01:28 KST) → 다음: S1 DB VM 소실(ai-reader 토큰 재발급 승인 필요). 착수 전 점검: worker-1 메모리(G-07, 실행 중 `kubectl top`), `hpa.enabled` 커밋 직후 replicas ≥ 2(G-02), S2 종료 뒤 15분 이상 지나 S1(G-09), AIOps 작업 공간 신뢰 유지와 `ai-reader` 토큰 재발급(2시간 만료, 승인 필요).
+- P4-상 진행 중(위 "P4 진행 상세"의 미완료 항목 순서). S2 완료(2026-12-12 00:45 KST)·S1 파드 페일오버·stale 전후(01:28 KST)·DB VM 소실 RPO/RTO(06:11 KST) 완료 → 다음: REPORT S2·S1 절 → 컷 3(후반). AIOps 카운터 S1-db 1/2·S4-egress 0/2. 착수 전 점검: worker-1 메모리(G-07, 실행 중 `kubectl top`), `hpa.enabled` 커밋 직후 replicas ≥ 2(G-02), S2 종료 뒤 15분 이상 지나 S1(G-09), AIOps 작업 공간 신뢰 유지와 `ai-reader` 토큰 재발급(2시간 만료, 승인 필요).
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).
