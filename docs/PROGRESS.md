@@ -10,6 +10,7 @@
   - 컷 1: 2026-12-10 17:08 KST 정지·보고(마감까지 약 90.9시간, 남은 단계 P2~P7) → 사용자 결정(17:10 KST): **전부 유지**(AIOps·비상 1~5 발동 없음, 비상 5 미발동 = S1 워커 1→2 급정지 전후 실측 수행) → P2 착수
   - 컷 2: 2026-12-10 20:21 KST 정지·보고(마감까지 약 87.7시간, 남은 단계 P3~P7, P2 커밋 a484ec5 push) → 사용자 결정(20:26 KST): **전부 유지**(AIOps S1·S4 하네스 준비·비상 3번 CI·비상 4번 Argo CD 모두 수행, 비상 1~2도 미발동) → P3는 새 세션에서 착수
   - 컷 3(전반): 2026-12-11 00:18 KST 고정 한 줄 알림(마감까지 약 83시간 41분, 남은 단계 P4~P7) — 시간 압박 미선언이라 정지 없이 P4-상 진행
+  - 컷 3(후반): 2026-12-12 06:23 KST 고정 한 줄 알림(마감까지 약 53시간 37분, 남은 단계 P4-하~P7) — 시간 압박 미선언이라 정지 없이 P4-하 진행
 
 ## 사용자 추가 결정 (2026-12-10 13:30 KST, `docs/EXECUTION_PROMPT.md`보다 우선)
 1. **Conftest `deny_open_cidr`**: 정제된 실제 plan(`resource_changes`·`planned_values`만)에는 `ufw` 허용 CIDR이 `user_data`/`variables`에만 있어 읽을 값이 없다. → P1에서 허용 CIDR을 **비민감 변수로 노출**(예: `terraform_data.edge_config_apply`의 `input`에 `allowed_admin_cidrs`·`allowed_db_cidrs` 목록)해 실제 plan에서 검사한다. 노출이 불가하면 리포트(4장)·`evidence/P1-iac-gates.txt`에 **"`deny_open_cidr`는 합성 fixture로만 시험"**이라고 명시한다.
@@ -34,8 +35,9 @@
 - [x] P1 설계·Terraform·단일 경로·Calico 시험 (D-01 완료, D-02, D-03) — 2026-12-10 17:05 KST 종료, 커밋 aa6b569 push → ★ 컷 1(항상 정지) 보고·대기
 - [x] P2 앱·Gateway·S1 워커 1→2·관측 기반 (D-05, D-06) — 2026-12-10 20:21 KST 종료, 커밋 4f45b04·a484ec5 push → ★ 컷 2(항상 정지) 보고 → 전부 유지
 - [x] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) — 2026-12-11 00:18 KST 종료, 커밋 351f780·9ffefec·⑥ 기록 커밋 push → ★ 컷 3 전반(조건부) 한 줄 알림 → 진행
-- [ ] P4-상 S2 + S1 잔여·AIOps (D-10, D-07) → ★ 컷 3 후반(조건부)
+- [x] P4-상 S2 + S1 잔여·AIOps (D-10, D-07) — 2026-12-12 06:23 KST 종료, 커밋 17979c6·16625be·fd615f4·22fb656·b0f4da1 push → ★ 컷 3 후반(조건부) 한 줄 알림 → 진행
 - [ ] P4-하 S4 + S5 (D-12, D-13)
+  - [x] S4 준비(06:25~06:55 KST): egress NetworkPolicy 템플릿(Claude, `networkPolicy.egress.enabled` 기본 false)·Gemini 017 초안 4종(mock-sink·sender·preserve·rotate)과 교차 검토 8건(S-01 기본값 false 채택 등) → 정적 검사 통과 → [ ] 사람 diff·준비 커밋 → [ ] ai-reader 재발급 → [ ] mock-sink 배포·자체 확인 → [ ] 주입
 - [ ] P5 전체 destroy→apply·포스트모템·FinOps (D-04, D-14, D-15)
 - [ ] P6 리포트·ai-log·gitleaks·PDF (D-16, D-17) → ★ 컷 4(조건부)
 - [ ] P7 최종 push·zip·검수 (D-18)

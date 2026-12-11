@@ -83,3 +83,11 @@ serviceMonitor:
     release: kps
   path: /metrics
   interval: 15s
+
+# S4 1차 차단 — NetworkPolicy/patchstep-egress-allow(templates/networkpolicy-egress.yaml): egress 기본 거부 + DNS·Valkey만 허용.
+# MariaDB 허용은 Argo CD 밖 NetworkPolicy/patchstep-egress-db(sync-endpoints.sh --with-db-egress)가 맡는다 — 이 값을 켠 클러스터에서는 그것도 반드시 적용한다.
+# S4 전에는 false(교차 검토 S-01: true로 미리 커밋하면 Argo CD가 사고 전에 적용해 DB 단절·'개선 전' 전제 붕괴).
+#   S4 1차 차단: --set networkPolicy.egress.enabled=true로 렌더링해 kubectl apply → 이 값을 true로 바꿔 커밋·push(Argo CD 인수).
+networkPolicy:
+  egress:
+    enabled: false

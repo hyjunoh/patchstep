@@ -1,0 +1,45 @@
+{{- /*
+S4 1차 차단 — patchstep 네임스페이스 egress 기본 거부 + 필요한 목적지만 허용 (사용자 결정 2: 차트 템플릿 경로)
+- 허용: kube-system DNS(53/UDP·TCP), 같은 ns valkey 6379. 사설 IP는 넣지 않는다.
+- MariaDB VM(/32:3306)은 Argo CD 관리 밖 NetworkPolicy/patchstep-egress-db(scripts/sync-endpoints.sh --with-db-egress)가 허용한다.
+  두 정책은 합집합으로 동작하므로, egress-db가 없으면 API가 DB에 닿지 못한다(P5 재생성 런북에 --with-db-egress 필수).
+- Ingress는 제한하지 않는다(policyTypes: Egress만) — Envoy → API, Prometheus → API /metrics 수집은 그대로.
+- 사고 시 적용 순서(교차 검토 S-01·S-02, docs/reviews/P4-S4-gemini-review.md):
+  helm template patchstep k8s/patchstep -n patchstep -s templates/networkpolicy-egress.yaml --set networkPolicy.egress.enabled=true | kubectl apply -f -
+  → 곧바로 scripts/sync-endpoints.sh --mode=workers --with-db-egress (공백 최소화)
+  → values.yaml networkPolicy.egress.enabled를 true로 바꿔 이 파일과 함께 커밋·push → Argo CD 인수(추적 주석 없는 객체라 그 전에는 prune 대상 아님).
+- Calico는 이미 열린 연결(conntrack ESTABLISHED)을 끊지 않는다 — 새 연결부터 차단(S-05). 장수명 세션은 파드 삭제·재배포로 끊는다.
+*/ -}}
+{{- if .Values.networkPolicy.egress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: patchstep-egress-allow
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "patchstep.commonLabels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "patchstep.valkeySelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 6379
+{{- end }}

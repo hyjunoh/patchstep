@@ -1,0 +1,210 @@
+# Patchstep(패치스텝) P4-하 S4(보안 사고) 모의 수신 대상 매니페스트
+#
+# 목적:
+#   - P1 확인에서 클라우드 -> PC(VPN) 역방향 19999 도달이 막혀, 클러스터 내부 mock-sink 네임스페이스 파드를
+#     S4 비정상 외부 통신 모의 수신 대상(sink)으로 사용한다(Argo CD 관리 밖, tests/ 매니페스트).
+#   - patchstep ns의 s4-mock-sender 파드는 ClusterIP(mock-sink.mock-sink.svc:19999)로,
+#     edge-nginx VM은 워커 노드 IP:31999(NodePort 고정)로 접속한다.
+#   - 리스너는 연결마다 한 줄을 stdout으로 기록하며, 운영자는 `kubectl -n mock-sink logs`로 회수한다(= sink.log).
+#
+# 리스너 구현 선택 이유 (Python 표준 라이브러리 vs busybox nc):
+#   - busybox nc는 배포판마다 -k/-w/-q/-e 옵션이 다르고, 파드(2 MiB/s)와 엣지(1 KiB/s)의 동시 TCP 연결 처리,
+#     연결당 정확한 수신 바이트(bytes=<N>) 집계, 앞 48바이트의 출력 가능 문자 필터링, ISO-8601 UTC 시각 출력을
+#     readOnlyRootFilesystem 환경에서 임시 파일 없이 한 줄로 원자적 출력하기 어렵다.
+#   - Python 3 표준 라이브러리(socketserver.ThreadingTCPServer)는 추가 패키지 없이 동시 연결을 스레드로 처리하고
+#     stdout 락으로 줄 섞임을 방지하며, 64 KiB 청크 누적으로 2 MiB 수신도 64 MiB 메모리 한도 안에서 안전하게 처리한다.
+#
+# 주의 및 승인 전제:
+#   - 이 매니페스트의 `kubectl apply`/`kubectl delete`는 사람이 `git diff`를 확인하고 승인한 뒤 실행한다.
+#   - 이미지는 Claude가 python:3.13-alpine 인덱스 digest로 고정했다(원래 자리표시자 <SINK_IMAGE>, 슬림 대신 alpine — 작은 크기·같은 이미지로 sender와 캐시 공유)
+#   - 포트 19999에 tcpSocket 프로브를 걸면 차단 후에도 kubelet 프로브의 0바이트 연결이 sink.log에 섞여
+#     "차단 후 수신 0건" 증거를 오염시키므로, 바인딩 완료 뒤 /tmp/sink-ready 마커 파일로만 준비 상태를 확인한다.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mock-sink
+  labels:
+    app.kubernetes.io/part-of: patchstep-s4-test
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s4-mock-sink
+  namespace: mock-sink
+  labels:
+    app.kubernetes.io/name: s4-mock-sink
+    app.kubernetes.io/part-of: patchstep-s4-test
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: s4-mock-sink
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: s4-mock-sink
+        app.kubernetes.io/part-of: patchstep-s4-test
+    spec:
+      # worker-1(core-ops) 메모리 압박을 피하기 위해 workload 노드를 선호하되 강제하지 않는다.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: role
+                    operator: In
+                    values:
+                      - workload
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: sink
+          # 실행 전 Claude가 공식 이미지 태그+digest로 치환한다(latest 금지).
+          image: python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d   # Claude 고정(인덱스 digest, 2026-12-12 docker buildx imagetools inspect)
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: PYTHONUNBUFFERED
+              value: "1"
+          ports:
+            - name: sink
+              containerPort: 19999
+              protocol: TCP
+          command:
+            - python3
+            - -u
+            - -c
+            - |
+              import datetime
+              import os
+              import signal
+              import socketserver
+              import threading
+
+              READY_FILE = "/tmp/sink-ready"
+              LOCK = threading.Lock()
+
+              def utc_now():
+                  return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+              class SinkHandler(socketserver.BaseRequestHandler):
+                  def handle(self):
+                      self.request.settimeout(10.0)
+                      remote = self.client_address[0] if self.client_address else "unknown"
+                      total = 0
+                      head = bytearray()
+                      try:
+                          while True:
+                              chunk = self.request.recv(65536)
+                              if not chunk:
+                                  break
+                              total += len(chunk)
+                              if len(head) < 48:
+                                  head.extend(chunk[: 48 - len(head)])
+                      except OSError:
+                          pass
+                      # 출력 가능한 ASCII 문자(0x20~0x7E)만 남겨 줄바꿈·제어문자 주입을 막는다.
+                      printable = "".join(chr(b) for b in head if 32 <= b <= 126)
+                      line = f"{utc_now()} conn from={remote} bytes={total} first={printable}"
+                      with LOCK:
+                          print(line, flush=True)
+
+              class SinkServer(socketserver.ThreadingTCPServer):
+                  allow_reuse_address = True
+                  daemon_threads = True
+                  request_queue_size = 64
+
+              srv = SinkServer(("0.0.0.0", 19999), SinkHandler)
+              with open(READY_FILE, "w", encoding="utf-8") as fh:
+                  fh.write("ready\n")
+
+              def _stop(_sig, _frame):
+                  try:
+                      os.remove(READY_FILE)
+                  except OSError:
+                      pass
+                  threading.Thread(target=srv.shutdown, daemon=True).start()
+
+              signal.signal(signal.SIGTERM, _stop)
+              signal.signal(signal.SIGINT, _stop)
+              try:
+                  srv.serve_forever()
+              finally:
+                  srv.server_close()
+                  try:
+                      os.remove(READY_FILE)
+                  except OSError:
+                      pass
+          readinessProbe:
+            exec:
+              command:
+                - test
+                - -f
+                - /tmp/sink-ready
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            exec:
+              command:
+                - test
+                - -f
+                - /tmp/sink-ready
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 4Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-sink
+  namespace: mock-sink
+  labels:
+    app.kubernetes.io/name: s4-mock-sink
+    app.kubernetes.io/part-of: patchstep-s4-test
+spec:
+  type: NodePort
+  # 어느 워커 노드 IP:31999로 들어와도 단일 리스너 파드로 전달되도록 Cluster를 사용한다.
+  # edge-nginx 접속 시 from=에 노드 SNAT IP가 찍히지만 first= 접두어(S4-EDGE-EGRESS vs S4-POD-EGRESS)로 구분한다.
+  externalTrafficPolicy: Cluster
+  selector:
+    app.kubernetes.io/name: s4-mock-sink
+  ports:
+    - name: sink
+      port: 19999
+      targetPort: sink
+      nodePort: 31999
+      protocol: TCP
