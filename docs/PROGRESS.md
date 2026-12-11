@@ -37,7 +37,9 @@
 - [x] P3 관측·SLO·CI·Argo CD·보안·AIOps 준비 (D-08, D-09, D-11) — 2026-12-11 00:18 KST 종료, 커밋 351f780·9ffefec·⑥ 기록 커밋 push → ★ 컷 3 전반(조건부) 한 줄 알림 → 진행
 - [x] P4-상 S2 + S1 잔여·AIOps (D-10, D-07) — 2026-12-12 06:23 KST 종료, 커밋 17979c6·16625be·fd615f4·22fb656·b0f4da1 push → ★ 컷 3 후반(조건부) 한 줄 알림 → 진행
 - [ ] P4-하 S4 + S5 (D-12, D-13)
-  - [x] S4 준비(06:25~06:55 KST): egress NetworkPolicy 템플릿(Claude, `networkPolicy.egress.enabled` 기본 false)·Gemini 017 초안 4종(mock-sink·sender·preserve·rotate)과 교차 검토 8건(S-01 기본값 false 채택 등) → 정적 검사 통과 → [ ] 사람 diff·준비 커밋 → [ ] ai-reader 재발급 → [ ] mock-sink 배포·자체 확인 → [ ] 주입
+  - [x] S4 준비(06:25~06:55 KST): egress NetworkPolicy 템플릿(Claude, `networkPolicy.egress.enabled` 기본 false)·Gemini 017 초안 4종(mock-sink·sender·preserve·rotate)과 교차 검토 8건(S-01 기본값 false 채택 등) → 정적 검사 통과 → 사람 diff·준비 커밋 8ea582a → ai-reader 재발급(21:44Z, 2h) → mock-sink 배포·자체 확인
+  - [x] S4 실행(2026-12-12 06:45~06:52 KST, 단계마다 사람 승인): T0 21:45:42Z 파드 2 MiB/s·엣지 1 KiB/s 모의 송신 → `PatchstepEgressSpike` firing **T0+61초** → AI 진단 S4-egress 1회(30초, 카운터 1/2, '계획된 시험' 가설 1순위·런북 일치·'클러스터 밖' 오기 1건) ∥ `s4-preserve.sh` 1차 실패(Windows 심볼릭 링크) → 수정 재실행 8초 → 1차 차단(`helm template … --set networkPolicy.egress.enabled=true | kubectl apply` + `sync-endpoints --with-db-egress` + `egress_lockdown` plan·Conftest 9/9·apply 4.8초) **감지+2분 7초** → 사용자 로테이션(6초) → 커밋 4e1d26c push → Argo CD refresh → 재배포 22초, **감지→재배포 총 5분 14초** → 차단 후 sink 수신 파드·엣지 0건, 옛 토큰 401·새 토큰 201, Argo CD가 egress-allow 인수, 엣지→Ubuntu 미러 200 → `evidence/S4-egress-rotation.txt` (D-12 완료)
+  - [ ] S5 SBOM·패치·CI 게이트 (D-13)
 - [ ] P5 전체 destroy→apply·포스트모템·FinOps (D-04, D-14, D-15)
 - [ ] P6 리포트·ai-log·gitleaks·PDF (D-16, D-17) → ★ 컷 4(조건부)
 - [ ] P7 최종 push·zip·검수 (D-18)
@@ -183,5 +185,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P4-상 진행 중(위 "P4 진행 상세"의 미완료 항목 순서). S2 완료(2026-12-12 00:45 KST)·S1 파드 페일오버·stale 전후(01:28 KST)·DB VM 소실 RPO/RTO(06:11 KST) 완료 → 다음: REPORT S2·S1 절 → 컷 3(후반). AIOps 카운터 S1-db 1/2·S4-egress 0/2. 착수 전 점검: worker-1 메모리(G-07, 실행 중 `kubectl top`), `hpa.enabled` 커밋 직후 replicas ≥ 2(G-02), S2 종료 뒤 15분 이상 지나 S1(G-09), AIOps 작업 공간 신뢰 유지와 `ai-reader` 토큰 재발급(2시간 만료, 승인 필요).
+- P4-하 진행 중: S4 완료(2026-12-12 06:52 KST, D-12) → 다음: S5(SBOM·베이스 이미지 패치·CI CRITICAL 게이트·Docker Hub push 승인·`security_patch_enabled`) → REPORT S4·S5 절 → P5. AIOps 카운터 S1-db 1/2·S4-egress 1/2. P5 주의: S4 로테이션으로 DB 비밀번호가 바뀌어 `terraform.tfvars` `db_app_password`는 destroy 전에 사용자가 동기화, egress-allow가 켜져 있으므로 재구축 뒤 `sync-endpoints --with-db-egress` 필수. `ai-reader` 토큰 23:44Z 만료.
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).

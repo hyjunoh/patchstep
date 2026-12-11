@@ -306,3 +306,17 @@
 - 확인 방법: shellcheck 0·`bash -n`·CR 0·gitleaks 경로 한정 0·사설 IP 리터럴 0, trivy config(sink 0건, NetworkPolicy 포함 렌더링은 기존 KSV-0125 2건만), CoreDNS `containerPort 53 UDP/TCP`·라벨 `k8s-app=kube-dns`·`kube-system` ns 라벨 실측(S-04 위험 해소), edge `ls`(ubuntu `adm` 그룹, `patchstep.log` 약 39MB, `nc` 있음), Argo CD Application 이름 `patchstep-app` 확인
 - 판정: **대체로 맞음** — 교차 검토가 Claude 단독 작성분의 실제 결함을 적발: **S-01** `values.yaml`에 `networkPolicy.egress.enabled: true`를 미리 커밋하면 Argo CD가 사고 전에 정책을 적용해 DB 단절·'개선 전' 전제 붕괴 → 기본 false, 사고 때 `--set ...=true`로 적용 뒤 true 커밋. S-02(적용 순서 공백)·S-03(Argo CD 폴링·엣지 대용량 로그·이미지 pull)·S-05(conntrack)·S-06/S-07(과잉 허용 한계)·S-08(CI 렌더링) 채택·기록. Claude 수정: ① 세 스크립트의 `SSH_KEY` 기본값 `~/.ssh/id_ed25519` + `-r` 검사 제거(키 파일 경로를 건드리지 않고 ssh 기본 키·agent 사용, backup.sh와 같게) ② `s4-preserve.sh` 1 MiB 초과 텍스트는 마스킹 사본에 마지막 5,000줄만(원본·해시는 전체) ③ 이미지 `python:3.13-alpine@sha256:b47659d2…` 고정(sink·sender 같은 이미지).
 - 재발 방지: GitOps 대상 차트에 "사고 때만 켤" 객체를 넣을 때는 기본값을 끈 상태로 두고, 적용 명령에 `--set`을 명시한다.
+
+### [P4] AIOps 진단 S4-egress 1회 — 비정상 외부 송신 (2026-12-12 06:47 KST)
+- 사용 모델: Claude Code `claude -p`(ai-reader 2시간 토큰, `aiops/` 하네스, 1/2회, 상한 180초) → Claude(본 세션) 명령 재확인
+- AI 결과 요약: 1순위 가설 "계획된 S4 송신 시험(확신도 상)", 근거로 송신 파드 라벨 `part-of=patchstep-s4-test`·`leak ****` 줄·`sent ok` 반복·NetworkPolicy 없음. 2순위 "실제 유출(중)"의 런북은 증거 보존 → NetworkPolicy → `sync-endpoints --with-db-egress` → 엣지 잠금 → 로테이션 순서. 조치 실행 0건, 진단 30초.
+- 확인 방법: sink.log(차단 전 파드 157건)·Prometheus 알림 라벨(pod=s4-mock-sender)·실제 대응 순서와 대조, 마스킹 결과(`leak ****`) 확인
+- 판정: **대체로 맞음** — 틀린 서술 1건: 요약의 "클러스터 밖 대상"(실제 수신은 클러스터 안 `mock-sink` ns). 시나리오 한계: 송신 파드 라벨·주석이 시험임을 드러내 가설 판단이 쉬워졌다.
+- 재발 방지: 실제 사고 재현용 송신 파드는 시험 표시 라벨·주석 없이 만든다(후속 과제, `ai-diagnosis-1.md` 사람 재확인 절).
+
+### [P4] Gemini 017 초안 실행 결함 — `s4-preserve.sh` 심볼릭 링크·.env 사본 (2026-12-12 06:48 KST)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 017) 초안 / 적발: 사고 중 실행 오류(Claude), 커밋 전 점검(Claude)
+- AI 결과 요약: ① 엣지 `/etc/nginx` tar를 Windows Git Bash에서 풀 때 절대 경로 심볼릭 링크(`sites-enabled/patchstep`)를 만들지 못해 `tar` 실패 → 스크립트 전체 중단 ② 마스킹 사본에 `/etc/patchstep/patchstep.env`·`.env.bak`이 포함 — 작업 규칙상 `.env` 패턴은 열람·커밋 대상이 아니다.
+- 확인 방법: 1차 실행 오류 메시지(`Cannot create symlink`), 재실행 결과(41개·8초·잔존 유출 검사 PASS), `evidence/s4-preserved/` 파일 목록 대조
+- 판정: **틀림**(실행 환경 결함 1·범위 결함 1, 비밀 유출 없음 — 마스킹 사본은 열지 않고 삭제, 원본·해시는 저장소 밖에 보존) — 1차 실패로 증거 보존 약 40초 지연(1차 차단은 목표 안).
+- 무엇을 어떻게 고쳤는가 & 재발 방지: 심볼릭 링크 오류만 경고로 넘기고 나머지 tar 오류는 실패로 유지, 마스킹 사본 단계에서 `*.env`·`*.env.*` 건너뜀(shellcheck 0). 정적 검사만으로는 Windows 파일 시스템 차이를 못 잡으므로, 사고용 스크립트는 사고 전에 실제 대상으로 한 번 시험한다.

@@ -350,9 +350,14 @@ fi
 
 if ! tar --no-same-owner -xzf "$RAW_RUN_DIR/edge-evidence.tar.gz" -C "$RAW_RUN_DIR" \
   2>"$TMP_DIR/tar.err"; then
-  err "edge-evidence.tar.gz 압축 해제에 실패했습니다."
-  mask_stream < "$TMP_DIR/tar.err" >&2
-  exit 1
+  # Windows Git Bash는 절대 경로 심볼릭 링크(sites-enabled → sites-available)를 만들지 못한다(S4 실행 중 발견, Claude 수정).
+  #   심볼릭 링크 오류뿐이면 경고로 넘긴다 — 원본 tar.gz와 그 해시가 raw에 그대로 남는다.
+  if grep -vqE 'Cannot create symlink|Exiting with failure status' "$TMP_DIR/tar.err"; then
+    err "edge-evidence.tar.gz 압축 해제에 실패했습니다."
+    mask_stream < "$TMP_DIR/tar.err" >&2
+    exit 1
+  fi
+  warn "심볼릭 링크 $(grep -c 'Cannot create symlink' "$TMP_DIR/tar.err")개는 풀지 못했습니다(원본 tar.gz에 보존)."
 fi
 
 # ---------------------------------------------------------------------------
@@ -457,6 +462,10 @@ readonly MASK_TAIL_LINES=5000
 while IFS= read -r rel_file || [[ -n "$rel_file" ]]; do
   [[ -z "$rel_file" ]] && continue
   src_file="${RAW_RUN_DIR}/${rel_file}"
+  # *.env 이름은 작업 규칙상 열지 않는 패턴이라 마스킹 사본에서 뺀다(원본·해시는 raw에 남음, Claude 수정 — S4 실행 중 발견)
+  case "$rel_file" in
+    *.env|*.env.*) SKIPPED_BIN_COUNT=$((SKIPPED_BIN_COUNT + 1)); continue ;;
+  esac
   if is_text_file "$src_file"; then
     dst_file="${STAGED_MASKED}/${rel_file}"
     mkdir -p -- "$(dirname -- "$dst_file")"

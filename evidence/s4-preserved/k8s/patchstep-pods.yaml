@@ -1,0 +1,748 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    annotations:
+      cni.projectcalico.org/containerID: 4b0bb5d1afb4fbf8f3ea3f1da85bc2c2f1584a32c0fba3c4216dd570467ef618
+      cni.projectcalico.org/podIP: ****/32
+      cni.projectcalico.org/podIPs: ****/32
+      kubectl.kubernetes.io/restartedAt: "2026-12-10T18:33:16+09:00"
+    creationTimestamp: "2026-12-11T15:17:48Z"
+    generateName: patchstep-api-7b5f9dc59-
+    labels:
+      app.kubernetes.io/instance: patchstep
+      app.kubernetes.io/managed-by: Helm
+      app.kubernetes.io/name: patchstep-api
+      app.kubernetes.io/part-of: patchstep
+      helm.sh/chart: patchstep-0.1.0
+      pod-template-hash: 7b5f9dc59
+    name: patchstep-api-7b5f9dc59-hlrxh
+    namespace: patchstep
+    ownerReferences:
+    - apiVersion: apps/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: ReplicaSet
+      name: patchstep-api-7b5f9dc59
+      uid: c7af3991-a981-481a-8fca-5448dbbaac83
+    resourceVersion: "229304"
+    uid: eade5fdc-3978-4083-8b61-f1bcaee43a35
+  spec:
+    automountServiceAccountToken: ****
+    containers:
+    - env:
+      - name: CACHE_TTL_SECONDS
+        value: "30"
+      - name: DB_HOST
+        value: mariadb
+      - name: DB_NAME
+        value: patchstep
+      - name: DB_PORT
+        value: "3306"
+      - name: DB_USER
+        value: patchstep_app
+      - name: FAULT_INJECTION_ENABLED
+        value: "true"
+      - name: VALKEY_BYPASS
+        value: "false"
+      - name: VALKEY_HOST
+        value: valkey
+      - name: VALKEY_PORT
+        value: "6379"
+      - name: VALKEY_TIMEOUT_MS
+        value: "500"
+      - name: DB_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            key: DB_PASSWORD
+            name: patchstep-secret
+      - name: SIGNING_KEY
+        valueFrom:
+          secretKeyRef:
+            key: SIGNING_KEY
+            name: patchstep-secret
+      - name: DEPLOY_TOKEN
+        valueFrom:
+          secretKeyRef:
+            key: DEPLOY_TOKEN
+            name: patchstep-secret
+      image: hyjunoh/patchstep-api:4f45b04
+      imagePullPolicy: IfNotPresent
+      livenessProbe:
+        failureThreshold: 3
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        successThreshold: 1
+        tcpSocket:
+          port: http
+        timeoutSeconds: 2
+      name: patchstep-api
+      ports:
+      - containerPort: 8000
+        name: http
+        protocol: TCP
+      readinessProbe:
+        failureThreshold: 2
+        httpGet:
+          path: /healthz
+          port: http
+          scheme: HTTP
+        initialDelaySeconds: 5
+        periodSeconds: 5
+        successThreshold: 1
+        timeoutSeconds: 2
+      resources:
+        limits:
+          cpu: 500m
+          memory: 256Mi
+        requests:
+          cpu: 100m
+          memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+        readOnlyRootFilesystem: true
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
+      volumeMounts:
+      - mountPath: /tmp
+        name: tmp
+    dnsPolicy: ClusterFirst
+    enableServiceLinks: true
+    nodeName: k8s-patchstep-node-1a25edb99b9
+    preemptionPolicy: PreemptLowerPriority
+    priority: 0
+    restartPolicy: Always
+    schedulerName: default-scheduler
+    securityContext:
+      fsGroup: 10001
+      runAsGroup: 10001
+      runAsNonRoot: true
+      runAsUser: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    serviceAccount: default
+    serviceAccountName: default
+    terminationGracePeriodSeconds: 30
+    tolerations:
+    - effect: NoExecute
+      key: node.kubernetes.io/not-ready
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoExecute
+      key: node.kubernetes.io/unreachable
+      operator: Exists
+      tolerationSeconds: 300
+    topologySpreadConstraints:
+    - labelSelector:
+        matchLabels:
+          app.kubernetes.io/instance: patchstep
+          app.kubernetes.io/name: patchstep-api
+      matchLabelKeys:
+      - pod-template-hash
+      maxSkew: 1
+      nodeTaintsPolicy: Honor
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+    volumes:
+    - emptyDir: {}
+      name: tmp
+  status:
+    conditions:
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T15:17:48Z"
+      status: "True"
+      type: PodReadyToStartContainers
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T15:17:48Z"
+      status: "True"
+      type: Initialized
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T15:17:56Z"
+      status: "True"
+      type: Ready
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T15:17:56Z"
+      status: "True"
+      type: ContainersReady
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T15:17:48Z"
+      status: "True"
+      type: PodScheduled
+    containerStatuses:
+    - containerID: containerd://51aae5d80c9537d1cb441d29755ec95f19bb99d88fba0f1c45e3d2817ec0d5a2
+      image: docker.io/hyjunoh/patchstep-api:4f45b04
+      imageID: docker.io/hyjunoh/patchstep-api@sha256:8040f2a6b1a5e139cb7bfdff2c6f5ac213d5ad207a4c0484b0f1d6de30049fcb
+      lastState: {}
+      name: patchstep-api
+      ready: true
+      restartCount: 0
+      started: true
+      state:
+        running:
+          startedAt: "2026-12-11T15:17:48Z"
+      volumeMounts:
+      - mountPath: /tmp
+        name: tmp
+    hostIP: ****
+    hostIPs:
+    - ip: ****
+    phase: Running
+    podIP: ****
+    podIPs:
+    - ip: ****
+    qosClass: Burstable
+    startTime: "2026-12-11T15:17:48Z"
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    annotations:
+      cni.projectcalico.org/containerID: 61674c49c3bd3d22d42d81107d41a4ca00ecc1ad4bdcdd15cb9783dc56170f84
+      cni.projectcalico.org/podIP: ****/32
+      cni.projectcalico.org/podIPs: ****/32
+      kubectl.kubernetes.io/restartedAt: "2026-12-10T18:33:16+09:00"
+    creationTimestamp: "2026-12-11T16:00:42Z"
+    generateName: patchstep-api-7b5f9dc59-
+    labels:
+      app.kubernetes.io/instance: patchstep
+      app.kubernetes.io/managed-by: Helm
+      app.kubernetes.io/name: patchstep-api
+      app.kubernetes.io/part-of: patchstep
+      helm.sh/chart: patchstep-0.1.0
+      pod-template-hash: 7b5f9dc59
+    name: patchstep-api-7b5f9dc59-spcf5
+    namespace: patchstep
+    ownerReferences:
+    - apiVersion: apps/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: ReplicaSet
+      name: patchstep-api-7b5f9dc59
+      uid: c7af3991-a981-481a-8fca-5448dbbaac83
+    resourceVersion: "234649"
+    uid: 14eb85cd-fdad-42b2-8b7e-e58027a13882
+  spec:
+    automountServiceAccountToken: ****
+    containers:
+    - env:
+      - name: CACHE_TTL_SECONDS
+        value: "30"
+      - name: DB_HOST
+        value: mariadb
+      - name: DB_NAME
+        value: patchstep
+      - name: DB_PORT
+        value: "3306"
+      - name: DB_USER
+        value: patchstep_app
+      - name: FAULT_INJECTION_ENABLED
+        value: "true"
+      - name: VALKEY_BYPASS
+        value: "false"
+      - name: VALKEY_HOST
+        value: valkey
+      - name: VALKEY_PORT
+        value: "6379"
+      - name: VALKEY_TIMEOUT_MS
+        value: "500"
+      - name: DB_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            key: DB_PASSWORD
+            name: patchstep-secret
+      - name: SIGNING_KEY
+        valueFrom:
+          secretKeyRef:
+            key: SIGNING_KEY
+            name: patchstep-secret
+      - name: DEPLOY_TOKEN
+        valueFrom:
+          secretKeyRef:
+            key: DEPLOY_TOKEN
+            name: patchstep-secret
+      image: hyjunoh/patchstep-api:4f45b04
+      imagePullPolicy: IfNotPresent
+      livenessProbe:
+        failureThreshold: 3
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        successThreshold: 1
+        tcpSocket:
+          port: http
+        timeoutSeconds: 2
+      name: patchstep-api
+      ports:
+      - containerPort: 8000
+        name: http
+        protocol: TCP
+      readinessProbe:
+        failureThreshold: 2
+        httpGet:
+          path: /healthz
+          port: http
+          scheme: HTTP
+        initialDelaySeconds: 5
+        periodSeconds: 5
+        successThreshold: 1
+        timeoutSeconds: 2
+      resources:
+        limits:
+          cpu: 500m
+          memory: 256Mi
+        requests:
+          cpu: 100m
+          memory: 128Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+        readOnlyRootFilesystem: true
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
+      volumeMounts:
+      - mountPath: /tmp
+        name: tmp
+    dnsPolicy: ClusterFirst
+    enableServiceLinks: true
+    nodeName: k8s-patchstep-node-1a25f4a1881
+    preemptionPolicy: PreemptLowerPriority
+    priority: 0
+    restartPolicy: Always
+    schedulerName: default-scheduler
+    securityContext:
+      fsGroup: 10001
+      runAsGroup: 10001
+      runAsNonRoot: true
+      runAsUser: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    serviceAccount: default
+    serviceAccountName: default
+    terminationGracePeriodSeconds: 30
+    tolerations:
+    - effect: NoExecute
+      key: node.kubernetes.io/not-ready
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoExecute
+      key: node.kubernetes.io/unreachable
+      operator: Exists
+      tolerationSeconds: 300
+    topologySpreadConstraints:
+    - labelSelector:
+        matchLabels:
+          app.kubernetes.io/instance: patchstep
+          app.kubernetes.io/name: patchstep-api
+      matchLabelKeys:
+      - pod-template-hash
+      maxSkew: 1
+      nodeTaintsPolicy: Honor
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+    volumes:
+    - emptyDir: {}
+      name: tmp
+  status:
+    conditions:
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T16:00:43Z"
+      status: "True"
+      type: PodReadyToStartContainers
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T16:00:42Z"
+      status: "True"
+      type: Initialized
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T16:00:49Z"
+      status: "True"
+      type: Ready
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T16:00:49Z"
+      status: "True"
+      type: ContainersReady
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T16:00:42Z"
+      status: "True"
+      type: PodScheduled
+    containerStatuses:
+    - containerID: containerd://7a994df2f3f01be3f22e45634765c4d2778131453772a2c19131e76d15428dbe
+      image: docker.io/hyjunoh/patchstep-api:4f45b04
+      imageID: docker.io/hyjunoh/patchstep-api@sha256:8040f2a6b1a5e139cb7bfdff2c6f5ac213d5ad207a4c0484b0f1d6de30049fcb
+      lastState: {}
+      name: patchstep-api
+      ready: true
+      restartCount: 0
+      started: true
+      state:
+        running:
+          startedAt: "2026-12-11T16:00:43Z"
+      volumeMounts:
+      - mountPath: /tmp
+        name: tmp
+    hostIP: ****
+    hostIPs:
+    - ip: ****
+    phase: Running
+    podIP: ****
+    podIPs:
+    - ip: ****
+    qosClass: Burstable
+    startTime: "2026-12-11T16:00:42Z"
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    annotations:
+      cni.projectcalico.org/containerID: f5b2c7cbe3e97e80c64a5c43a3876733500f4f572ec79f6dea0cfd1624ca6f70
+      cni.projectcalico.org/podIP: ****/32
+      cni.projectcalico.org/podIPs: ****/32
+      kubectl.kubernetes.io/last-applied-configuration: |
+        {"apiVersion":"v1","kind":"Pod","metadata":{"annotations":{},"labels":{"app.kubernetes.io/name":"s4-mock-sender","app.kubernetes.io/part-of":"patchstep-s4-test"},"name":"s4-mock-sender","namespace":"patchstep"},"spec":{"automountServiceAccountToken":****,"containers":[{"command":["python3","-u","-c","import datetime\nimport os\nimport signal\nimport socket\nimport time\n\nHOST = os.environ[\"S4_TARGET_HOST\"]\nPORT = int(os.environ[\"S4_TARGET_PORT\"])\nDURATION = int(os.environ[\"S4_DURATION\"])\nTOTAL_BYTES = 2 * 1024 * 1024\nCHUNK = b\"A\" * 65536\nSTOP = False\n\ndef utc_now():\n    return datetime.datetime.now(datetime.timezone.utc).strftime(\"%Y-%m-%dT%H:%M:%SZ\")\n\ndef _stop(_sig, _frame):\n    global STOP\n    STOP = True\n\nsignal.signal(signal.SIGTERM, _stop)\nsignal.signal(signal.SIGINT, _stop)\n\n# S4 더미 시크릿 노출 주입(docs/PLAN.md 489줄 키 이름 그대로, 값 부분 미기록)\ndummy_key = \"DUMMY\" + \"_PATCH_KEY_ROTATE_01\"\nprint(f\"{utc_now()} leak {dummy_key}\", flush=True)\n\ndeadline = time.monotonic() + DURATION\nseq = 0\nwhile not STOP and time.monotonic() \u003c deadline:\n    t0 = time.monotonic()\n    seq += 1\n    ok = False\n    try:\n        with socket.create_connection((HOST, PORT), timeout=2.0) as sock:\n            sock.settimeout(2.0)\n            header = f\"S4-POD-EGRESS seq={seq} \".encode(\"ascii\")\n            sock.sendall(header)\n            rem = TOTAL_BYTES - len(header)\n            while rem \u003e 0 and not STOP:\n                n = 65536 if rem \u003e= 65536 else rem\n                sock.sendall(CHUNK[:n])\n                rem -= n\n            ok = rem == 0\n    except OSError:\n        ok = False\n    status = \"ok\" if ok else \"fail\"\n    print(f\"{utc_now()} sent {status}\", flush=True)\n    elapsed = time.monotonic() - t0\n    if not STOP and elapsed \u003c 1.0:\n        time.sleep(1.0 - elapsed)\n"],"env":[{"name":"PYTHONDONTWRITEBYTECODE","value":"1"},{"name":"PYTHONUNBUFFERED","value":"1"},{"name":"S4_TARGET_HOST","value":"mock-sink.mock-sink.svc"},{"name":"S4_TARGET_PORT","value":"19999"},{"name":"S4_DURATION","value":"900"}],"image":"python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d","imagePullPolicy":"IfNotPresent","name":"sender","resources":{"limits":{"cpu":"200m","memory":"64Mi"},"requests":{"cpu":"50m","memory":"32Mi"}},"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"readOnlyRootFilesystem":true,"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}}}],"restartPolicy":"Never","securityContext":{"fsGroup":10001,"runAsGroup":10001,"runAsNonRoot":true,"runAsUser":10001,"seccompProfile":{"type":"RuntimeDefault"}}}}
+    creationTimestamp: "2026-12-11T21:45:40Z"
+    labels:
+      app.kubernetes.io/name: s4-mock-sender
+      app.kubernetes.io/part-of: patchstep-s4-test
+    name: s4-mock-sender
+    namespace: patchstep
+    resourceVersion: "276787"
+    uid: db1d4aaa-7954-4b9a-85e3-424574d517f9
+  spec:
+    automountServiceAccountToken: ****
+    containers:
+    - command:
+      - python3
+      - -u
+      - -c
+      - |
+        import datetime
+        import os
+        import signal
+        import socket
+        import time
+
+        HOST = os.environ["S4_TARGET_HOST"]
+        PORT = int(os.environ["S4_TARGET_PORT"])
+        DURATION = int(os.environ["S4_DURATION"])
+        TOTAL_BYTES = 2 * 1024 * 1024
+        CHUNK = b"A" * 65536
+        STOP = False
+
+        def utc_now():
+            return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def _stop(_sig, _frame):
+            global STOP
+            STOP = True
+
+        signal.signal(signal.SIGTERM, _stop)
+        signal.signal(signal.SIGINT, _stop)
+
+        # S4 더미 시크릿 노출 주입(docs/PLAN.md 489줄 키 이름 그대로, 값 부분 미기록)
+        dummy_key = "DUMMY" + "_PATCH_KEY_ROTATE_01"
+        print(f"{utc_now()} leak {dummy_key}", flush=True)
+
+        deadline = time.monotonic() + DURATION
+        seq = 0
+        while not STOP and time.monotonic() < deadline:
+            t0 = time.monotonic()
+            seq += 1
+            ok = False
+            try:
+                with socket.create_connection((HOST, PORT), timeout=2.0) as sock:
+                    sock.settimeout(2.0)
+                    header = f"S4-POD-EGRESS seq={seq} ".encode("ascii")
+                    sock.sendall(header)
+                    rem = TOTAL_BYTES - len(header)
+                    while rem > 0 and not STOP:
+                        n = 65536 if rem >= 65536 else rem
+                        sock.sendall(CHUNK[:n])
+                        rem -= n
+                    ok = rem == 0
+            except OSError:
+                ok = False
+            status = "ok" if ok else "fail"
+            print(f"{utc_now()} sent {status}", flush=True)
+            elapsed = time.monotonic() - t0
+            if not STOP and elapsed < 1.0:
+                time.sleep(1.0 - elapsed)
+      env:
+      - name: PYTHONDONTWRITEBYTECODE
+        value: "1"
+      - name: PYTHONUNBUFFERED
+        value: "1"
+      - name: S4_TARGET_HOST
+        value: mock-sink.mock-sink.svc
+      - name: S4_TARGET_PORT
+        value: "19999"
+      - name: S4_DURATION
+        value: "900"
+      image: python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+      imagePullPolicy: IfNotPresent
+      name: sender
+      resources:
+        limits:
+          cpu: 200m
+          memory: 64Mi
+        requests:
+          cpu: 50m
+          memory: 32Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+        readOnlyRootFilesystem: true
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
+    dnsPolicy: ClusterFirst
+    enableServiceLinks: true
+    nodeName: k8s-patchstep-node-1a25f4a1881
+    preemptionPolicy: PreemptLowerPriority
+    priority: 0
+    restartPolicy: Never
+    schedulerName: default-scheduler
+    securityContext:
+      fsGroup: 10001
+      runAsGroup: 10001
+      runAsNonRoot: true
+      runAsUser: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    serviceAccount: default
+    serviceAccountName: default
+    terminationGracePeriodSeconds: 30
+    tolerations:
+    - effect: NoExecute
+      key: node.kubernetes.io/not-ready
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoExecute
+      key: node.kubernetes.io/unreachable
+      operator: Exists
+      tolerationSeconds: 300
+  status:
+    conditions:
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T21:45:41Z"
+      status: "True"
+      type: PodReadyToStartContainers
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T21:45:40Z"
+      status: "True"
+      type: Initialized
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T21:45:41Z"
+      status: "True"
+      type: Ready
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T21:45:41Z"
+      status: "True"
+      type: ContainersReady
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-11T21:45:40Z"
+      status: "True"
+      type: PodScheduled
+    containerStatuses:
+    - containerID: containerd://b2372913dfc38bc41448b819a2f16b54560409622cf6a78f1972504c3e27076c
+      image: sha256:a474cc5c9c00fb7c2f01477ea411af348cab18ee8d54135f3f18010e39d9d777
+      imageID: docker.io/library/python@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d
+      lastState: {}
+      name: sender
+      ready: true
+      restartCount: 0
+      started: true
+      state:
+        running:
+          startedAt: "2026-12-11T21:45:40Z"
+    hostIP: ****
+    hostIPs:
+    - ip: ****
+    phase: Running
+    podIP: ****
+    podIPs:
+    - ip: ****
+    qosClass: Burstable
+    startTime: "2026-12-11T21:45:40Z"
+- apiVersion: v1
+  kind: Pod
+  metadata:
+    annotations:
+      cni.projectcalico.org/containerID: 47696bd326ea5c0cf87238de05fa72934d87f3344a288fd02af511bd71f35f89
+      cni.projectcalico.org/podIP: ****/32
+      cni.projectcalico.org/podIPs: ****/32
+    creationTimestamp: "2026-12-10T09:13:20Z"
+    generateName: valkey-577989fc7c-
+    labels:
+      app.kubernetes.io/instance: patchstep
+      app.kubernetes.io/managed-by: Helm
+      app.kubernetes.io/name: valkey
+      app.kubernetes.io/part-of: patchstep
+      helm.sh/chart: patchstep-0.1.0
+      pod-template-hash: 577989fc7c
+    name: valkey-577989fc7c-clk9x
+    namespace: patchstep
+    ownerReferences:
+    - apiVersion: apps/v1
+      blockOwnerDeletion: true
+      controller: true
+      kind: ReplicaSet
+      name: valkey-577989fc7c
+      uid: 39dff23f-5813-4c47-b4ad-74112559608d
+    resourceVersion: "11963"
+    uid: 92c4c181-8565-46ec-b2b2-288e6259f541
+  spec:
+    automountServiceAccountToken: ****
+    containers:
+    - args:
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lru
+      command:
+      - valkey-server
+      image: valkey/valkey:8.0-alpine
+      imagePullPolicy: IfNotPresent
+      livenessProbe:
+        failureThreshold: 3
+        initialDelaySeconds: 10
+        periodSeconds: 15
+        successThreshold: 1
+        tcpSocket:
+          port: valkey
+        timeoutSeconds: 2
+      name: valkey
+      ports:
+      - containerPort: 6379
+        name: valkey
+        protocol: TCP
+      readinessProbe:
+        failureThreshold: 3
+        initialDelaySeconds: 3
+        periodSeconds: 5
+        successThreshold: 1
+        tcpSocket:
+          port: valkey
+        timeoutSeconds: 2
+      resources:
+        limits:
+          cpu: 200m
+          memory: 128Mi
+        requests:
+          cpu: 50m
+          memory: 64Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
+        readOnlyRootFilesystem: true
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
+      volumeMounts:
+      - mountPath: /data
+        name: data
+    dnsPolicy: ClusterFirst
+    enableServiceLinks: true
+    nodeName: k8s-patchstep-node-1a25edb99b9
+    preemptionPolicy: PreemptLowerPriority
+    priority: 0
+    restartPolicy: Always
+    schedulerName: default-scheduler
+    securityContext:
+      fsGroup: 10001
+      runAsGroup: 10001
+      runAsNonRoot: true
+      runAsUser: 10001
+      seccompProfile:
+        type: RuntimeDefault
+    serviceAccount: default
+    serviceAccountName: default
+    terminationGracePeriodSeconds: 30
+    tolerations:
+    - effect: NoExecute
+      key: node.kubernetes.io/not-ready
+      operator: Exists
+      tolerationSeconds: 300
+    - effect: NoExecute
+      key: node.kubernetes.io/unreachable
+      operator: Exists
+      tolerationSeconds: 300
+    volumes:
+    - emptyDir: {}
+      name: data
+  status:
+    conditions:
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-10T09:26:08Z"
+      status: "True"
+      type: PodReadyToStartContainers
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-10T09:13:21Z"
+      status: "True"
+      type: Initialized
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-10T09:26:14Z"
+      status: "True"
+      type: Ready
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-10T09:26:14Z"
+      status: "True"
+      type: ContainersReady
+    - lastProbeTime: null
+      lastTransitionTime: "2026-12-10T09:13:20Z"
+      status: "True"
+      type: PodScheduled
+    containerStatuses:
+    - containerID: containerd://0c79f9a66cde9c77ff0728775010964f6175843bc987ce59680b6e7b8053eb89
+      image: docker.io/valkey/valkey:8.0-alpine
+      imageID: docker.io/valkey/valkey@sha256:2709923c2c861ce9a19198b55af0c702b57652484d33ffd3e51769d12b7090ef
+      lastState:
+        terminated:
+          containerID: containerd://2cb08d1af620e12a8b17918848f1f2aafaaa88e3ca370c6018a32e28ca9c2834
+          exitCode: 255
+          finishedAt: "2026-12-10T09:25:25Z"
+          reason: Unknown
+          startedAt: "2026-12-10T09:13:35Z"
+      name: valkey
+      ready: true
+      restartCount: 1
+      started: true
+      state:
+        running:
+          startedAt: "2026-12-10T09:26:07Z"
+      volumeMounts:
+      - mountPath: /data
+        name: data
+    hostIP: ****
+    hostIPs:
+    - ip: ****
+    phase: Running
+    podIP: ****
+    podIPs:
+    - ip: ****
+    qosClass: Burstable
+    startTime: "2026-12-10T09:13:21Z"
+kind: List
+metadata:
+  resourceVersion: ""

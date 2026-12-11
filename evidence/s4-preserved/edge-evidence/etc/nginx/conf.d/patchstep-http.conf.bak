@@ -1,0 +1,4 @@
+# Patchstep 앞단 Nginx http 블록 공통 설정 (Terraform 관리)
+proxy_cache_path /var/cache/nginx/patchstep levels=1:2 keys_zone=patchstep_cache:10m max_size=100m inactive=60m use_temp_path=off;
+
+log_format patchstep '$remote_addr [$time_iso8601] "$request" $status $request_time ucs=$upstream_cache_status ua=$upstream_addr';

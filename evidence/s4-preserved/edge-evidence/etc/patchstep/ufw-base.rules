@@ -1,0 +1,9 @@
+allow in tcp 22 from ****/32
+allow in tcp 80 from ****/32
+allow in tcp 80 from ****/32
+allow in tcp 80 from ****/32
+allow out udp 53 to any
+allow out tcp 53 to any
+allow out udp 123 to any
+allow out tcp 80 to any
+allow out tcp 443 to any

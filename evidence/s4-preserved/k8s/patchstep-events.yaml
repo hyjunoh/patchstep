@@ -1,0 +1,116 @@
+apiVersion: v1
+items:
+- apiVersion: v1
+  count: 1
+  eventTime: null
+  firstTimestamp: "2026-12-11T21:45:40Z"
+  involvedObject:
+    apiVersion: v1
+    kind: Pod
+    name: s4-mock-sender
+    namespace: patchstep
+    resourceVersion: "276777"
+    uid: db1d4aaa-7954-4b9a-85e3-424574d517f9
+  kind: Event
+  lastTimestamp: "2026-12-11T21:45:40Z"
+  message: Successfully assigned patchstep/s4-mock-sender to k8s-patchstep-node-1a25f4a1881
+  metadata:
+    creationTimestamp: "2026-12-11T21:45:40Z"
+    name: s4-mock-sender.18f051353d40e853
+    namespace: patchstep
+    resourceVersion: "276779"
+    uid: a04c6572-0c0a-4b3e-8e3c-a89bb10d8111
+  reason: Scheduled
+  reportingComponent: default-scheduler
+  reportingInstance: ""
+  source:
+    component: default-scheduler
+  type: Normal
+- apiVersion: v1
+  count: 1
+  eventTime: null
+  firstTimestamp: "2026-12-11T21:45:40Z"
+  involvedObject:
+    apiVersion: v1
+    fieldPath: spec.containers{sender}
+    kind: Pod
+    name: s4-mock-sender
+    namespace: patchstep
+    resourceVersion: "276778"
+    uid: db1d4aaa-7954-4b9a-85e3-424574d517f9
+  kind: Event
+  lastTimestamp: "2026-12-11T21:45:40Z"
+  message: Container image "python:3.13-alpine@sha256:b47659d21a60135f52f162f9a9234784dcef99bdbaf6cd57c8486bfd0eddb29d"
+    already present on machine
+  metadata:
+    creationTimestamp: "2026-12-11T21:45:40Z"
+    name: s4-mock-sender.18f0513553fab039
+    namespace: patchstep
+    resourceVersion: "276784"
+    uid: ae3b6a03-fc8a-4eb8-afa5-9d48e2b43e30
+  reason: Pulled
+  reportingComponent: kubelet
+  reportingInstance: k8s-patchstep-node-1a25f4a1881
+  source:
+    component: kubelet
+    host: k8s-patchstep-node-1a25f4a1881
+  type: Normal
+- apiVersion: v1
+  count: 1
+  eventTime: null
+  firstTimestamp: "2026-12-11T21:45:40Z"
+  involvedObject:
+    apiVersion: v1
+    fieldPath: spec.containers{sender}
+    kind: Pod
+    name: s4-mock-sender
+    namespace: patchstep
+    resourceVersion: "276778"
+    uid: db1d4aaa-7954-4b9a-85e3-424574d517f9
+  kind: Event
+  lastTimestamp: "2026-12-11T21:45:40Z"
+  message: 'Created container: sender'
+  metadata:
+    creationTimestamp: "2026-12-11T21:45:40Z"
+    name: s4-mock-sender.18f051355a9f28cf
+    namespace: patchstep
+    resourceVersion: "276785"
+    uid: a7dc71e9-5e81-42f9-b3eb-40ca2edb905f
+  reason: Created
+  reportingComponent: kubelet
+  reportingInstance: k8s-patchstep-node-1a25f4a1881
+  source:
+    component: kubelet
+    host: k8s-patchstep-node-1a25f4a1881
+  type: Normal
+- apiVersion: v1
+  count: 1
+  eventTime: null
+  firstTimestamp: "2026-12-11T21:45:40Z"
+  involvedObject:
+    apiVersion: v1
+    fieldPath: spec.containers{sender}
+    kind: Pod
+    name: s4-mock-sender
+    namespace: patchstep
+    resourceVersion: "276778"
+    uid: db1d4aaa-7954-4b9a-85e3-424574d517f9
+  kind: Event
+  lastTimestamp: "2026-12-11T21:45:40Z"
+  message: Started container sender
+  metadata:
+    creationTimestamp: "2026-12-11T21:45:41Z"
+    name: s4-mock-sender.18f051355f842304
+    namespace: patchstep
+    resourceVersion: "276786"
+    uid: 705cb145-80b2-42f1-9ef0-9ffe487aee0a
+  reason: Started
+  reportingComponent: kubelet
+  reportingInstance: k8s-patchstep-node-1a25f4a1881
+  source:
+    component: kubelet
+    host: k8s-patchstep-node-1a25f4a1881
+  type: Normal
+kind: List
+metadata:
+  resourceVersion: ""

@@ -1,0 +1,7 @@
+2026-12-10T09:26:08.301977904Z 1:C 10 Dec 2026 09:26:08.298 * oO0OoO0OoO0Oo Valkey is starting oO0OoO0OoO0Oo
+2026-12-10T09:26:08.302146672Z 1:C 10 Dec 2026 09:26:08.302 * Valkey version=8.0.14, bits=64, commit=00000000, modified=1, pid=1, just started
+2026-12-10T09:26:08.302183248Z 1:C 10 Dec 2026 09:26:08.302 * Configuration loaded
+2026-12-10T09:26:08.306805634Z 1:M 10 Dec 2026 09:26:08.306 * monotonic clock: POSIX clock_gettime
+2026-12-10T09:26:08.318161503Z 1:M 10 Dec 2026 09:26:08.318 * Running mode=standalone, port=6379.
+2026-12-10T09:26:08.320963575Z 1:M 10 Dec 2026 09:26:08.320 * Server initialized
+2026-12-10T09:26:08.331377011Z 1:M 10 Dec 2026 09:26:08.331 * Ready to accept connections tcp

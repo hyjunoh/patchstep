@@ -1,0 +1,8 @@
+time_utc,label,note
+2026-12-11T21:45:42Z,주입,S4: 모의 송신 시작 — patchstep ns s4-mock-sender(1초마다 약 2 MiB→mock-sink:19999, 더미 키 이름 노출 1줄) + edge-nginx(1초마다 1 KiB→워커:31999)
+2026-12-11T21:46:54Z,감지,S4: PatchstepEgressSpike firing(pod=s4-mock-sender, pending 21:46:13Z T0+31초 / firing 확인 21:46:43Z T0+61초)
+2026-12-11T21:46:57Z,AI진단시작,S4-egress #1
+2026-12-11T21:47:26Z,AI진단완료,S4-egress #1 exit=0(완료)
+2026-12-11T21:48:10Z,증거보존,S4: 차단 전 원본(저장소 밖)·SHA256SUMS·마스킹 사본 evidence/s4-preserved/ (1차 시도 tar 심볼릭 링크 오류 → 수정 후 재실행)
+2026-12-11T21:48:50Z,완화,S4: 1차 차단 완료 — NetworkPolicy patchstep-egress-allow·patchstep-egress-db + edge ufw egress_lockdown(default deny outgoing)
+2026-12-11T21:52:33Z,복구,S4: Secret 로테이션 재배포 완료(Argo CD 4e1d26c, push 21:51:35Z → 롤링 완료 21:51:57Z) + 모의 송신 정리, 차단 후 수신 0건

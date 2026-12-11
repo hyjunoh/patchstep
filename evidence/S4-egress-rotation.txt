@@ -1,0 +1,103 @@
+# S4 보안 사고 — 비정상 외부 송신·더미 시크릿 노출 탐지 → 증거 보존 → 1차 차단 → 로테이션 (D-12)
+# 작성: 2026-12-12 KST · 대상: patchstep ns 파드 + edge-nginx VM → mock-sink(ns mock-sink, :19999 / NodePort 31999)
+# IP는 기록하지 않는다(x.x.x.x·****). 더미 시크릿 값은 쓰지 않는다(이름만 PLAN 489줄). 원본은 저장소 밖 PC 원본 보존 폴더.
+# 판정 기준(D-12): 탐지 ≤ 2분 · 차단 전 증거 보존 · AI 병렬(3분 상한) · 1차 차단 ≤ 3분(AI 대기 없음) · 로테이션·재배포 ≤ 5분 · 총 ≤ 10분
+#                 · 차단 후 파드·엣지 수신 0건 · 신/구 비밀번호·토큰 대조 · Argo CD·apt 경로 정상
+
+## 0. 준비 (커밋 8ea582a, docs/reviews/P4-S4-gemini-review.md 교차 검토 8건 반영)
+# 모의 수신: P1에서 클라우드→VPN 역방향 미도달 → mock-sink ns 파드(tests/s4-mock-sink.yaml, python:3.13-alpine@sha256:b47659d2…, Argo CD 밖)
+$ kubectl apply -f tests/s4-mock-sink.yaml   # 사람 승인, 21:44Z → Ready 10초, 자체 확인 1줄(self-test bytes=23)
+$ NS=patchstep bash scripts/make-ai-reader-config.sh ai-reader 2h   # 21:44:12Z, can-i: get pods/log/events/networkpolicies yes · delete pods·exec no
+# 차단 전 상태(개선 전): kubectl get netpol -n patchstep → No resources found / edge ufw "Default: deny (incoming), allow (outgoing)"
+# 차단 정책은 미리 diff 확인·커밋했으나 networkPolicy.egress.enabled 기본 false(교차 검토 S-01 — 미리 켜면 Argo CD가 사고 전에 적용)
+
+## 1. 주입 · 탐지
+T0 = 2026-12-11T21:45:42Z  (timeline '주입')
+$ bash tests/s4-mock-sender.sh pod 900    # patchstep ns s4-mock-sender: 1초마다 새 연결로 2 MiB → mock-sink.mock-sink.svc:19999, 첫 줄에 더미 키 이름 노출
+$ bash tests/s4-mock-sender.sh edge 900   # edge-nginx: 1초마다 1 KiB → 워커:31999 (sudo 미사용, /dev/tcp)
+# sink.log: 21:45:45Z부터 bytes=2097152(POD)·bytes=1024(EDGE) 매초 수신
+# Prometheus /api/v1/alerts(5초 조회): PatchstepEgressSpike{pod="s4-mock-sender"}
+  pending activeAt 21:46:13Z (T0+31초) → firing 확인 21:46:43Z (T0+61초)   → 탐지 ≤ 2분 통과 (예상 ≈1.5분, 5-3절)
+# 오탐 없음: 같은 시각 patchstep-api·valkey 파드는 알림 없음
+
+## 2. 병렬 대응 — AI 진단 · 차단 전 증거 보존
+$ bash scripts/ai-diagnose.sh S4-egress "PatchstepEgressSpike firing pod=s4-mock-sender"   # 1/2회, 상한 180초
+  AI진단시작 21:46:57Z → AI진단완료 21:47:26Z (30초, exit 0) → scenarios/S4-security/ai-diagnosis-1.md (사람 재확인 절 포함)
+$ bash scripts/s4-preserve.sh   # 1차 시도 21:47:32Z 실패: edge tar의 절대 경로 심볼릭 링크(sites-enabled → sites-available)를 Windows Git Bash가 못 만듦
+#                                → 심볼릭 링크 오류만 경고로 넘기게 수정 → 재실행
+[s4-preserve] 시작 UTC 2026-12-11T21:48:02Z · 종료 21:48:10Z · 소요 8초 (목표 ≤ 60초)
+[s4-preserve] 원본: 저장소 밖 41개 + SHA256SUMS.txt (edge ufw.log·nginx 로그·/etc/nginx·/etc/patchstep·ufw status, patchstep 파드 로그 4·pods/events/netpol YAML, sink.log)
+[s4-preserve] 마스킹 사본: evidence/s4-preserved/ 텍스트 40개 + SHA256SUMS.txt (1 MiB 초과 patchstep.log는 마지막 5,000줄) · 잔존 유출 검사 PASS(IPv4 0·더미 접두어 0)
+# 커밋 전 정리: 마스킹 사본의 patchstep.env·patchstep.env.bak 2개는 작업 규칙(.env 패턴 열람 금지)에 따라 삭제 — 원본·해시는 원본 폴더·SHA256SUMS.txt에 있음
+# 보존 사본 속 노출 흔적: k8s/logs/patchstep/s4-mock-sender.log 첫 줄 "21:45:41Z leak ****"(더미 키 이름 마스킹 확인)
+# timeline '증거보존' 21:48:10Z — 1차 차단보다 먼저
+
+## 3. 1차 차단 (AI 결과를 기다리지 않음)
+$ helm template patchstep k8s/patchstep -n patchstep -s templates/networkpolicy-egress.yaml --set networkPolicy.egress.enabled=true | kubectl apply -f -
+networkpolicy.networking.k8s.io/patchstep-egress-allow created          # 21:48:17.9Z (egress 기본 거부 + kube-dns 53·valkey 6379)
+$ bash scripts/sync-endpoints.sh --mode=workers --with-db-egress        # 21:48:24.7Z 완료
+  단계 1 edge-nginx 성공 · 단계 2 db-mariadb 성공 · 단계 3 mariadb ep 성공 · 단계 4 egress-db np 성공(/32:3306) · 단계 5 monitoring ep 성공
+$ kubectl -n patchstep get netpol → patchstep-egress-allow, patchstep-egress-db
+$ curl http://{{EDGE_IP}}/healthz → {"status":"ok","db":"ok","valkey":"ok"}   # 정책 2종 뒤에도 API·DB·Valkey 정상
+$ git diff terraform/variables.tf   # egress_lockdown default false → true (사전 diff 확인, 커밋 4e1d26c)
+$ terraform -chdir=terraform plan -input=false -detailed-exitcode -out=<저장소 밖>/tfplan   # rc=2, 21:48:33Z
+  # module.edge_nginx.terraform_data.edge_config_apply must be replaced
+          ~ egress_lockdown        = false -> true
+  Plan: 1 to add, 0 to change, 1 to destroy.     # 사전 합의 조건(edge_config_apply 1건·egress_lockdown만) 일치 → apply
+$ conftest test <정제 plan JSON> -p terraform/policies → 9 tests, 9 passed
+$ terraform apply <저장소 밖>/tfplan   # 21:48:44.7Z ~ 21:48:49.4Z (4.8초), "Apply complete! Resources: 1 added, 0 changed, 1 destroyed." → plan 폴더 삭제
+$ ssh <edge> 'sudo ufw status verbose' (마스킹)
+Default: deny (incoming), deny (outgoing), disabled (routed)
+53/udp·53/tcp·123/udp·80/tcp·443/tcp ALLOW OUT Anywhere · x.x.x.x 30080/tcp ALLOW OUT ×3(CKS 노드)
+# timeline '완화' 21:48:50Z — 감지(firing) 뒤 2분 7초 (≤ 3분 통과), 정책 적용 자체는 NetworkPolicy 0.2초 + sync 7초 + Terraform 4.8초
+
+## 4. 2차 조치 — DB 비밀번호·Secret 로테이션 · Argo CD 재배포
+# 사용자 별도 Git Bash에서 실행(값은 화면·인자·로그·AI 대화에 없음, M-16). 실행 전 사용자 PowerShell에 옛 DEPLOY_TOKEN을 변수로만 보관.
+$ bash scripts/s4-rotate-db-password.sh   # 사용자 실행, 종료 21:51:07Z (소요 6초)
+  MariaDB patchstep_app SET PASSWORD → 새 값 SELECT 1 OK · 옛 값 Access denied(스크립트 성공 조건) → Secret/patchstep-secret 3키(DB_PASSWORD·SIGNING_KEY·DEPLOY_TOKEN) 갱신
+$ git diff (사전 확인) → 커밋 4e1d26c "S4: 1차 차단 egress NetworkPolicy 활성·edge egress_lockdown·Secret 로테이션 재배포"
+-podAnnotations: {}
++podAnnotations: { patchstep/secret-rotated-at: "2026-12-11T21:51:07Z" }
+-    enabled: false
++    enabled: true
+  (terraform/variables.tf egress_lockdown false → true)
+$ git push   # 21:51:35.7Z
+$ kubectl -n argocd annotate application patchstep-app argocd.argoproj.io/refresh=normal --overwrite   # 21:51:35.9Z (교차 검토 S-03 — 폴링 대기 생략)
+# Argo CD 감시(3초 간격): 21:51:51Z 4e1d26c Synced/Progressing 2/2/3 → 21:51:57Z Synced/Healthy 2/2/2 (push 뒤 22초)
+# 새 API 파드 2개 시작 21:51:38Z·21:51:47Z(worker-2·worker-1), 템플릿 어노테이션 rotated-at 반영
+# patchstep-egress-allow에 Argo CD 추적 ID(patchstep-app:networking.k8s.io/NetworkPolicy:patchstep/patchstep-egress-allow) — 수동 적용분 인수, prune 없음
+# timeline '복구' 21:52:33Z
+
+## 5. 검증
+| 항목                                   | 결과                                                                 |
+|----------------------------------------|----------------------------------------------------------------------|
+| 파드 → mock-sink 수신(sink.log)        | 차단 전 157건 → NetworkPolicy 적용(21:48:18Z) 뒤 0건 · 송신 파드 fail 124건 |
+| 엣지 → mock-sink 수신(sink.log)        | 차단 전 187건(정책 적용 뒤 ufw 전까지 31건 포함) → ufw(21:48:49Z) 뒤 0건 · edge fail 113건 |
+| 21:48:50Z 이후 sink.log 전체           | 0줄                                                                  |
+| API (/healthz · manifest?nocache=1)    | {"db":"ok","valkey":"ok"} · 200 (새 비밀번호로 새 파드 DB 접속)       |
+| 인증 없는 POST /api/v1/manifest        | 401                                                                  |
+| 옛 DEPLOY_TOKEN POST (사용자 PowerShell) | 401                                                                 |
+| 새 DEPLOY_TOKEN POST (사용자 PowerShell) | 201 (더미 9.9.3 추가)                                               |
+| 옛 DB 비밀번호                         | Access denied (s4-rotate-db-password.sh 성공 조건)                    |
+| Argo CD → GitHub 동기화                | Synced/Healthy, operation Succeeded                                  |
+| edge → Ubuntu 미러 80 (S5 apt 경로)    | 200 (archive.ubuntu.com dists/noble/Release)                         |
+| 정리                                   | tests/s4-mock-sender.sh stop — 송신 파드 삭제, edge 루프 종료(pod ok 157·fail 124 / edge ok 187·fail 113) |
+
+## 6. 소요 시간 판정
+| 구간                         | 시각(UTC)                       | 소요                 | 목표       |
+|------------------------------|---------------------------------|----------------------|------------|
+| 주입 → 감지(firing)          | 21:45:42Z → 21:46:43Z           | 61초                 | ≤ 2분 ✅   |
+| 감지 → 증거 보존 완료        | → 21:48:10Z                     | 87초(1차 실패 약 40초 포함) | —    |
+| 감지 → 1차 차단 완료         | → 21:48:50Z                     | 2분 7초              | ≤ 3분 ✅   |
+| 1차 차단 → 로테이션 종료     | → 21:51:07Z                     | 2분 17초(사용자 안내·실행 대기 포함) | — |
+| 로테이션 종료 → 재배포 완료  | → 21:51:57Z                     | 50초                 | ≤ 5분 ✅(2차 조치 전체 = 1차 차단 뒤 3분 7초) |
+| **감지 → 재배포 완료(총)**   | 21:46:43Z → 21:51:57Z           | **5분 14초**         | ≤ 10분 ✅  |
+| 주입(T0) → 재배포 완료       | 21:45:42Z → 21:51:57Z           | 6분 15초             | 참고       |
+
+## 7. 한계·발견
+- 엣지 ufw는 80/443을 목적지 제한 없이 허용한다(apt 미러 CDN IP 변동) — 80/443으로 위장한 유출은 막지 못한다(교차 검토 S-07). 상용은 FQDN 이그레스 프록시.
+- 두 정책 모두 podSelector {} — 침해 파드도 valkey 6379·DB 3306으로는 나갈 수 있고, valkey Ingress는 제한하지 않았다(S-06, 후속 과제).
+- Calico는 이미 열린 연결을 끊지 않는다(S-05) — 모의 송신은 매초 새 연결이라 즉시 fail. 장수명 세션은 파드 삭제로 끊었다.
+- 증거 보존 1차 실패(Windows 심볼릭 링크) 약 40초 지연 — 스크립트 수정 반영.
+- 송신 파드 라벨(part-of=patchstep-s4-test)·주석이 시험임을 드러내 AI가 '계획된 시험' 가설을 1순위로 뒀다(scenarios/S4-security/ai-diagnosis-1.md 사람 재확인 절).
+- terraform.tfvars db_app_password는 아직 옛 값 — P5 destroy 직전에 사용자가 동기화한다(S5 plan의 db user_data 변경 방지, DB 모듈은 ignore_changes=[user_data]).
