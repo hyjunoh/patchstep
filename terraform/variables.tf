@@ -126,10 +126,11 @@ variable "db_static_cidrs" {
 }
 
 # 시나리오 제어 변수 (edge-nginx 단일 경로 terraform_data.edge_config_apply로 반영)
+# S1 stale 비교(P4-상): 개선 전 3/30s에서 180초 장애 창 실패를 잰 뒤 개선 후 1/5s로 바꿨다(.tf default 관리 — 교차 검토 H-06).
 variable "upstream_max_fails" {
-  description = "Nginx upstream 서버당 최대 연속 실패 횟수"
+  description = "Nginx upstream 서버당 최대 연속 실패 횟수 (S1 stale 비교 개선으로 3 → 1)"
   type        = number
-  default     = 3
+  default     = 1
 
   validation {
     condition     = var.upstream_max_fails >= 0 && floor(var.upstream_max_fails) == var.upstream_max_fails
@@ -138,9 +139,9 @@ variable "upstream_max_fails" {
 }
 
 variable "upstream_fail_timeout" {
-  description = "Nginx upstream 실패 감지·차단 시간 (초 단위, 예: 30s)"
+  description = "Nginx upstream 실패 감지·차단 시간 (초 단위, 예: 30s. S1 stale 비교 개선으로 30s → 5s)"
   type        = string
-  default     = "30s"
+  default     = "5s"
 
   validation {
     condition     = can(regex("^[0-9]+s$", var.upstream_fail_timeout))
@@ -156,10 +157,11 @@ variable "cache_enabled" {
   default     = true
 }
 
+# S1 stale 비교 개선: 같은 180초 장애 창에서 캐시 만료 뒤에도 마지막 정상 응답(STALE)을 내주도록 켰다.
 variable "stale_enabled" {
-  description = "edge-nginx stale 캐시 폴백 활성화 여부 (cache_enabled=true일 때만 가능, S1 후속에서 true 전환)"
+  description = "edge-nginx stale 캐시 폴백 활성화 여부 (cache_enabled=true일 때만 가능, S1 stale 비교 개선에서 default true)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "egress_lockdown" {

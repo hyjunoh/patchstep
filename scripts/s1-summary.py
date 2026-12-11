@@ -30,11 +30,16 @@ def main() -> int:
     a = ap.parse_args()
 
     with open(a.log, encoding="utf-8") as f:
-        rows = [(ts(r["time_utc"]), r["http_code"], float(r["time_total_s"])) for r in csv.DictReader(f)]
+        raw = list(csv.DictReader(f))
+    rows = [(ts(r["time_utc"]), r["http_code"], float(r["time_total_s"])) for r in raw]
     if not rows:
         print("로그 비어 있음")
         return 1
     codes = Counter(c for _, c, _ in rows)
+    # P4 S1 stale 비교: 4열 로그(x_cache_status)면 응답 코드 × X-Cache-Status 조합을 함께 센다(3열 로그는 건너뜀).
+    if raw and "x_cache_status" in raw[0]:
+        combo = Counter(f"{r['http_code']}/{r['x_cache_status'] or '-'}" for r in raw)
+        print("응답 코드/X-Cache-Status: " + ", ".join(f"{k} {v}건" for k, v in sorted(combo.items())))
     fails = [i for i, (_, c, _) in enumerate(rows) if c != "200"]
     print(f"요청 {len(rows)}건 ({fmt(rows[0][0])} ~ {fmt(rows[-1][0])}, {(rows[-1][0] - rows[0][0]).total_seconds():.1f}초)")
     print("응답 코드별: " + ", ".join(f"{k} {v}건" for k, v in sorted(codes.items())))

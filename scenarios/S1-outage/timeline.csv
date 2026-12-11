@@ -8,3 +8,9 @@ time_utc,label,note
 2026-12-10T10:26:55Z,복구,S1-1 후: worker-2 Start Instance
 2026-12-10T10:23:49Z,감지,S1-1 후: curl 첫 비 200(000) — curl-after.log에서 산출(주입 기록 10:23:57Z보다 7.7초 앞섬: Stop 클릭 뒤 기록)
 2026-12-10T10:24:35Z,완화,S1-1 후: 이후 연속 200 시작(worker-2 정지 중) — curl-after.log에서 산출(감지~완화 46.2초) = NodeNotReady 이벤트 시각과 같음
+2026-12-11T16:00:41Z,주입,S1-3 파드 페일오버: worker-2 API 파드 삭제
+2026-12-11T16:00:49Z,복구,S1-3 파드 페일오버: 대체 파드 Ready
+2026-12-11T16:05:00Z,주입,[무효] S1-4 stale 비교 개선 전 1차: 엣지 경유 POST /fault_injection이 HTTP 404(HTTPRoute 미노출) — 주입 안 됨, curl-stale-before-invalid.log
+2026-12-11T16:08:01Z,완화,[무효] S1-4 stale 비교 개선 전 1차: 주입 실패로 장애 창 없음(예정 종료 시각만 기록)
+2026-12-11T16:11:27Z,주입,S1-4 stale 비교 개선 전 2차: port-forward POST /fault_injection error all 180s 응답 200 (cache on, stale off, max_fails=3/30s)
+2026-12-11T16:14:28Z,완화,S1-4 stale 비교 개선 전 2차: 장애 창 180초 종료(Valkey 키 자동 만료)
