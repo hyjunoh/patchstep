@@ -167,7 +167,7 @@ variable "stale_enabled" {
 variable "egress_lockdown" {
   description = "edge-nginx ufw 아웃바운드 기본 차단 활성화 여부 (S4에서 true 전환)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "security_patch_enabled" {

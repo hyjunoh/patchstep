@@ -13,7 +13,7 @@ replicas: 2
 # API 파드 템플릿 어노테이션. 빈 값이면 렌더링이 바뀌지 않는다(롤아웃 없음).
 # S4 2차 조치(Secret 로테이션 뒤 재배포): 값을 바꿔 커밋·push하면 파드 템플릿이 바뀌어 롤링 재배포된다.
 #   예) podAnnotations: { patchstep/secret-rotated-at: "2026-12-12T10:00:00+09:00" }
-podAnnotations: {}
+podAnnotations: { patchstep/secret-rotated-at: "2026-12-11T21:51:07Z" }
 
 api:
   port: 8000
@@ -90,4 +90,4 @@ serviceMonitor:
 #   S4 1차 차단: --set networkPolicy.egress.enabled=true로 렌더링해 kubectl apply → 이 값을 true로 바꿔 커밋·push(Argo CD 인수).
 networkPolicy:
   egress:
-    enabled: false
+    enabled: true
