@@ -97,10 +97,12 @@
 ## P4 진행 상세
 - [x] ① Gemini 013 초안 검토(01:49~01:55 KST): `grafana/k6:2.4.0` 태그·인덱스 digest·UID 12345, 오프라인 탐침으로 k6 2.4.0 `handleSummary` 구조·하위 지표·종료 코드 99·경고 형식 확인, `k6 inspect`(총 7분 40초), `k6 run` 시스템 환경변수 기본 true, Calico `natOutgoing: true`, worker-1 메모리 73%·CPU requests 46%. `startRate 0` 유지(10→30→60→120 VU = VU당 초당 4요청 환산 40→120→240→480 RPS, 판정은 피크 3분). Claude 보완: `--no-usage-report`·digest 고정·성공 응답만 피크 p95·경고 요약 함수. 정적 검사: shellcheck 0·`bash -n`·trivy KSV-0125 MEDIUM 1건(Docker Hub, CI 범위 밖 — 기록만)·gitleaks 경로 한정 0·CR 0
 - [x] ② Claude 수정: `cloud-init.tftpl` 워커 분기 80 허용(+주석, user_data base64 약 18.9KB < 32KB) · `values.yaml` `VALKEY_BYPASS: "true"`(렌더링 차이 1줄) → `terraform fmt`·`validate`·`helm lint` 통과
-- [x] ②+ Gemini 교차 검토 014(01:55~02:01 KST, 378.5초, 도구 28회·거부 0·`--out` 밖 변경 0, `docs/reviews/P4-gemini-review.md`): 지적 12건 → 채택 8·부분 4·기각 0. 반영: Job 주석·CPU limit 1000m(H-01), 이중 캐시 히트율 정의 고정(H-03), k6 컨테이너 실제 시작·종료·피크 창 기록(H-04), cloud-init 주석 /32 제거 시점(H-05, **결정 8-① 시점 변경 — 사용자 확인 필요**), `cache_enabled`는 `.tf` default 커밋(H-06), 실행 순서 4항목(H-07), 로그 임시 파일(H-08), 피크 2xx 0건 null·p90·주석(H-10), 경고 일치 조건(H-12) → 정적 검사 재실행 전부 통과
-- [ ] 사람 `git diff` → 커밋·push(승인) → Argo CD 동기화·API 롤링 확인
-- [ ] `terraform plan`(기대: `edge_config_apply` 교체만)·Conftest → apply(승인) → ufw 80 규칙과 워커 IP 대조(IP는 라벨 치환)
-- [ ] `before` 전 `/healthz` `"valkey":"bypass"` 확인 → `bash scripts/s2-run-k6.sh before`(승인) → Prometheus 피크 창 수집
+- [x] ②+ Gemini 교차 검토 014(01:55~02:01 KST, 378.5초, 도구 28회·거부 0·`--out` 밖 변경 0, `docs/reviews/P4-gemini-review.md`): 지적 12건 → 채택 8·부분 4·기각 0. 반영: Job 주석·CPU limit 1000m(H-01), 이중 캐시 히트율 정의 고정(H-03), k6 컨테이너 실제 시작·종료·피크 창 기록(H-04), cloud-init 주석 /32 제거 시점(H-05, 결정 8-① 시점 변경 — **사용자 동의 2026-12-11 02:07 KST**), `cache_enabled`는 `.tf` default 커밋(H-06), 실행 순서 4항목(H-07), 로그 임시 파일(H-08), 피크 2xx 0건 null·p90·주석(H-10), 경고 일치 조건(H-12) → 정적 검사 재실행 전부 통과
+- [x] 사람 `git diff` → 커밋 `fb12aea`·push(02:07:45 KST) → Argo CD 동기화 02:10:00~02:10:21 KST(push 뒤 약 135초), API 롤링 2/2, `VALKEY_BYPASS=true` 확인
+- [x] `terraform plan`(02:08 KST, `edge_config_apply` 교체 1건·인스턴스 no-op ×3)·Conftest 9/9 → apply(02:10:51~56 KST, 5초) → ufw `80/tcp ALLOW IN {{WORKER1_IP}}·{{WORKER2_IP}}`를 노드 IP와 라벨 대조로 확인, plan 폴더 삭제
+- [x] (중단 2026-12-11 02:12 ~ 2026-12-12 00:00 KST, 사용자 요청) 재개 점검: HEAD·Argo CD·노드·파드 그대로, Valkey 재시작 1회는 2026-12-10 18:25 KST(P2 S1-1 worker-1 Stop/Start) 흔적. Docker Desktop이 꺼져 있어 trivy 첫 실행이 docker 연결 실패(rc=1) → 00:11 KST 무렵 재시작 뒤 재실행 rc=0
+- [x] `before`(00:01:19~00:09:06 KST, 사람 승인): 피크 435.7 RPS(목표 480의 90.8%)·p95 348.0 ms·실패 0%·dropped 7,981, **병목은 API 파드 CPU(2개 모두 limit 500m 고정), DB VM CPU 최대 13.2%**(계획 가설 "DB 포화"와 다름 — 실측대로 기록). Patchstep 알림 없음, 송신 최대 0.71 MB/s. → `evidence/S2-load-cache.txt` 0~2절
+- [ ] 개선 코드(작성 완료·미커밋): `variables.tf` `cache_enabled` default true + `values.yaml` `VALKEY_BYPASS: "false"`·`hpa.enabled: true`(렌더링 차이: replicas 줄 삭제·env 1줄·HPA 추가) → 정적 검사 통과(helm lint·fmt·validate·tflint·trivy k8s/terraform rc=0). 교차 검토는 014가 이 개선 후 상태를 전제로 검토(H-03·H-06)해 추가 호출 없음
 - [ ] 개선: `variables.tf` `cache_enabled` default true(`.tf` 커밋·plan·apply, `nginx -T`) + `values.yaml` `VALKEY_BYPASS: "false"`·`hpa.enabled: true` 커밋(G-02 replicas ≥ 2) → `after` 전 `X-Cache-Status` MISS → HIT·`kubectl get hpa` TARGETS → `after` 2회(비상 2 미발동 — 1회 추가 안정화) → `evidence/S2-load-cache.txt`
 - [ ] S2 종료 15분 뒤, API 파드 수·Patchstep 알림 0건 확인 → S1 잔여 → 컷 3(후반) 한 줄 알림
 - S2 측정 정의(H-03 고정): 이중 캐시 히트율 = `(k6 피크 X-Cache-Status HIT + 앱 increase(patchstep_cache_requests_total{result="hit"}) 피크 창) / k6 피크 총 요청`. k6 `cache_source`는 L1 HIT에도 원천 값이 남아 계산에서 뺀다. 피크 창 = k6 컨테이너 시작 +240~+420초(근사). 요청 1,000건당 비용은 P6에서 확정(계획 추정 단가 ÷ 실측 지속 처리량), S2 증거에는 달성 RPS·성공 RPS·계산식을 남긴다.
@@ -124,7 +126,8 @@
 
 ## 미결 선택 (사용자 결정 대기, 급하지 않음)
 - Harness²(harness-kit) 방침 쪽 정렬 옵션 — 현재 구조 유지 중: (a) Gemini에 정적 검사 명령만 fullmatch로 허용(자기 점검 루프), (b) Gemini 지침을 보호 파일 `AGENTS.md`로 이동(agy 네이티브 로드). 설치된 `/harness` 스킬 사본이 키트보다 옛 버전(작업자 기본값 표기 불일치) → 쓸 계획이면 키트 `setup.py` 재실행.
-- `{{STUDENT_ID}}`·`{{NAME}}` 값: P7 zip 이름용, 미수신(P7 전까지).
+- `{{STUDENT_ID}}`·`{{NAME}}` 값: P7 zip 이름용. 2026-12-11 사용자가 대화로 전달했으나 저장소·메모에는 기록하지 않는다(M-14) → P7에서 다시 받는다.
+- GitHub Actions Secret `DOCKERHUB_TOKEN`: 사용자 등록 완료(2026-12-11). 이 PC에 `gh` CLI가 없어 Claude는 이름을 확인하지 못함 → S5 수동 푸시 때 로그인 단계 성공으로 확인.
 
 ## 세션 인계 메모 (P3 → P4, 2026-12-11 01:42 KST)
 - 현재: P3 완료·컷 3(전반) 통과 뒤 **P4-상 착수 직후 중단**(사용자: P4는 새 세션에서 진행). HEAD `2322847`(origin/main 동기). 미커밋: Gemini 013 초안 4개(`tests/k6-s2.js`·`tests/k6-job.yaml`·`scripts/s2-run-k6.sh` 신규, `scripts/mark.sh` 라벨 `부하시작|부하종료` 추가)와 이 파일. 클러스터·VM·Terraform 변경 없음. AIOps 카운터 S1-db 0/2·S4-egress 0/2.

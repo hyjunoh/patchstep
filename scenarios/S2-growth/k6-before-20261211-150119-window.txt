@@ -1,0 +1,15 @@
+job_name=k6-s2-before-20261211-150119
+stage=before
+run_name=20261211-150119
+job_state=Failed
+start_utc=2026-12-11T15:01:20Z
+start_epoch=1797001280
+end_utc=2026-12-11T15:09:05Z
+end_epoch=1797001745
+duration_s=465
+k6_started_utc=2026-12-11T15:01:28Z
+k6_started_epoch=1797001288
+k6_finished_utc=2026-12-11T15:08:58Z
+k6_finished_epoch=1797001738
+peak_start_epoch=1797001528
+peak_end_epoch=1797001708

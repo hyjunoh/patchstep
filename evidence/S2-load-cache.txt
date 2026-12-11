@@ -1,0 +1,107 @@
+# S2 성장 — 개선 전·후 부하 시험과 이중 캐시 (D-10)
+# 작성: 2026-12-12 KST · 대상: 엣지 Nginx(edge-nginx-patchstep) 80 → Envoy Gateway NodePort 30080 → patchstep-api ×2 → MariaDB VM
+# 도구: k6 grafana/k6:2.4.0@sha256:d41bb79c…a7e276(loadtest ns Job, worker-1 role=core-ops), Prometheus(kps 94.6.0, kubectl get --raw 서비스 프록시로 조회 — IP 미사용)
+# IP는 전부 마스킹: 워커 노드는 {{WORKER1_IP}}·{{WORKER2_IP}}, 그 밖은 x.x.x.x. 원문 plan·apply 출력은 저장소 밖에 두고 apply 뒤 삭제했다.
+# 판정 기준(PLAN 471줄·EXECUTION_PROMPT 647줄): 피크 480 RPS에서 p95 < 250 ms, 에러율 < 0.5%, 이중 캐시 히트율 ≥ 92%, 요청 1,000건당 비용 감소.
+
+## 0. 측정 정의 (Gemini 교차 검토 014 H-03·H-04로 고정, docs/reviews/P4-gemini-review.md)
+- 부하: ramping-arrival-rate 0→40→120→240→480 RPS(각 1분) → 480 RPS 3분 유지(피크) → 30초 감소, maxVUs 120(EXECUTION_PROMPT "10→30→60→120 VU"를 VU당 초당 4요청으로 환산), 요청 timeout 2s, 경로 /api/v1/manifest 80%·/api/v1/worlds 20%
+- 피크 창: k6 컨테이너 실제 시작(startedAt) +240초 ~ +420초(시나리오 정의에서 계산한 근사값, k6 초기화 수 초 포함). Prometheus 조회는 이 창의 끝 시각에서 [180s] 범위로 한다.
+- 이중 캐시 히트율 = (k6 피크 X-Cache-Status HIT + 앱 increase(patchstep_cache_requests_total{result="hit"})[피크 창]) / k6 피크 총 요청.
+  k6의 cache_source 필드는 Nginx L1 HIT 응답에도 원천 값이 그대로 남으므로 계산에 쓰지 않는다.
+- 판정은 k6 피크 값으로 한다. "성공 응답만 p95"는 실패 응답의 0 ms·2,000 ms 값이 p95를 흔드는지 보는 보조 지표다.
+
+## 1. 사전 조건 — 엣지 80 허용(사용자 결정 8-①) · Valkey 우회 배포
+### 1-1. Valkey 우회 커밋 → Argo CD 동기화 (GitOps)
+$ git diff k8s/patchstep/values.yaml   # 사람 diff 확인 후 커밋 fb12aea, push 2026-12-11 02:07:45 KST
+-    VALKEY_BYPASS: "false"
++    VALKEY_BYPASS: "true"
+# 렌더링 비교(helm template HEAD vs 작업 트리): 차이 1줄(env VALKEY_BYPASS value)
+# Argo CD 감시(10초 간격, rev / sync / updated·ready·total):
+02:09:50 rev=2322847 Synced/Healthy 2/2/2
+02:10:00 rev=fb12aea OutOfSync/Healthy 1/2/3     # push 뒤 약 135초에 동기화 시작, maxSurge 1로 새 파드 먼저
+02:10:11 rev=fb12aea Synced/Progressing 2/2/3
+02:10:21 rev=fb12aea Synced/Healthy 2/2/2       # 롤링 완료(새 ReplicaSet 6fb8b9dcd4, worker-1·worker-2에 1개씩)
+$ kubectl -n patchstep get deploy patchstep-api -o jsonpath='{…env[?(@.name=="VALKEY_BYPASS")]}' → VALKEY_BYPASS=true
+$ kubectl -n patchstep get hpa → No resources found (HPA 꺼짐, replicas 2 고정)
+$ curl http://{{EDGE_IP}}/healthz → 200 {"status":"ok","db":"ok","valkey":"bypass"}
+$ curl http://{{EDGE_IP}}/api/v1/manifest → 200, cache_source "db", X-Cache-Status 헤더 값 없음(엣지 캐시 꺼짐)
+
+### 1-2. 엣지 ufw 워커 80 허용 — terraform plan·Conftest·apply (사람 승인)
+# 사용자가 terraform.tfvars http_allowed_cidrs에 워커 2대 /32 추가(Claude 미열람). cloud-init.tftpl 워커 80 규칙은 P5 재생성부터 동작.
+$ terraform -chdir=terraform plan -input=false -no-color -detailed-exitcode -out=<저장소 밖>/tfplan   (2026-12-11 02:08:28 KST, rc=2)
+  # module.edge_nginx.terraform_data.edge_config_apply must be replaced
+      ~ input = {
+          ~ allowed_http_cidrs = [
+                "x.x.x.x/32",                # 기존 VPN SNAT /32
+              + "{{WORKER1_IP}}/32",
+              + "{{WORKER2_IP}}/32",
+            ]
+          ~ config_sha256 = "<sha256>" -> "<sha256>"
+            # (7 unchanged attributes hidden)   ← cache/stale/egress/security=false, upstream 3·30s 그대로
+        }
+      ~ triggers_replace = [ ~ "<sha256>" -> "<sha256>", "<instance UUID 불변>" ]
+  Plan: 1 to add, 0 to change, 1 to destroy.
+# 정제 plan JSON(variables·prior_state·configuration·user_data 등 제거) 확인:
+  module.edge_nginx.terraform_data.edge_config_apply delete,create
+  instances/cluster actions: ["no-op","no-op","no-op"]      # edge·DB VM, CKS 클러스터 변경 0
+$ conftest test plan-clean.json -p terraform/policies → 9 tests, 9 passed, 0 failures (rc=0)
+$ terraform -chdir=terraform apply -input=false -no-color <저장소 밖>/tfplan   (2026-12-10T17:10:51Z ~ 17:10:56Z, 5초, rc=0)
+  Apply complete! Resources: 1 added, 0 changed, 1 destroyed.
+# apply 안의 sudo ufw status verbose (마스킹):
+  Default: deny (incoming), allow (outgoing), disabled (routed)
+  22/tcp    ALLOW IN  x.x.x.x
+  80/tcp    ALLOW IN  x.x.x.x
+  80/tcp    ALLOW IN  {{WORKER1_IP}}        ← 추가
+  80/tcp    ALLOW IN  {{WORKER2_IP}}        ← 추가
+  9100/tcp  ALLOW IN  {{WORKER1_IP}}
+  9100/tcp  ALLOW IN  {{WORKER2_IP}}
+  (OUT: 53/udp·53/tcp·123/udp·80/tcp·443/tcp, v4·v6)
+# 대조: 노드 InternalIP와 라벨 치환으로 일치 확인(tfvars 값을 열지 않음). apply 직후 엣지 경유 manifest 200 ×3(30~55 ms).
+# k6 파드 → 엣지는 Calico IPPool natOutgoing: true로 노드 IP SNAT → 위 워커 /32 규칙으로 허용됨(1회차 연결 실패 0건으로 확인, 2-2절).
+
+## 2. 개선 전 측정 (cache_enabled=false · stale_enabled=false · VALKEY_BYPASS=true · replicas 2 · HPA 없음)
+### 2-1. 실행 (사람 승인, 2026-12-12 00:01 KST)
+$ bash scripts/s2-run-k6.sh before
+사전 확인: core-ops 노드 메모리 사용률 66% (중단 기준 85% 이상)
+job.batch/k6-s2-before-20261211-150119 created
+→ Job Failed(= k6 임계값 미달 종료 코드 99, 개선 전 예상 동작), 결과 수집 rc=0
+# timeline.csv: 2026-12-11T15:01:20Z 부하시작 / 2026-12-11T15:09:05Z 부하종료 (Failed)
+# window: k6 컨테이너 2026-12-11T15:01:28Z ~ 15:08:58Z(450초), 피크 창 epoch 1797001528 ~ 1797001708
+# 결과 파일: scenarios/S2-growth/k6-before-20261211-150119{.log,-summary.json,-window.txt} (IP 0건·CR 0)
+
+### 2-2. k6 요약 (로그 원문, 마스킹·경고 요약 뒤)
+request_failed_lines=0 / request_failed_by_kind=none
+time="2026-12-11T15:05:45Z" level=warning msg="Insufficient VUs, reached 120 active VUs and cannot initialize more"
+실행시간: 449.7초 (피크 180.0초) | vus_max=120 | dropped_iterations=7981
+[전체] 요청=124018건 | 평균RPS=275.8 | p50=187.3ms p90=293.6ms p95=322.6ms p99=383.0ms | 실패율=0.000%
+[피크] 요청=78418건 | 평균RPS=435.7 | p50=244.6ms p90=310.3ms p95=348.0ms p99=397.9ms | 실패율=0.000%
+[피크 성공 응답만] p50=244.6ms p90=310.3ms p95=348.0ms p99=397.9ms
+[피크 상태] 2xx=78418 4xx=0 5xx=0 연결실패(0)=0 본문파싱실패=0
+[피크 캐시] X-Cache-Status(HIT=0 MISS=0 EXPIRED=0 STALE=0 NONE=78418) | cache_source(valkey=0 db=78418 none=0)
+[임계값] 전체판정=FAIL (p95<250 피크 FAIL · 성공만 p95<250 FAIL · 실패율<0.5% 피크·전체 PASS)
+
+### 2-3. Prometheus — 피크 창(180초) · 전체 실행(450초)
+[피크] DB VM CPU% 최대 13.2 / 평균 12.5      max/avg_over_time((100*(1-avg(rate(node_cpu_seconds_total{job="db-mariadb-node",mode="idle"}[1m]))))[180s:15s])
+[피크] API 파드 CPU 합 최대 0.999 core        max_over_time(sum(rate(container_cpu_usage_seconds_total{namespace="patchstep",container="patchstep-api"}[1m]))[180s:15s])
+[피크] API 파드별 CPU 최대 0.500 / 0.499 core (limit 500m)
+[피크] 앱 캐시 조회 결과 증가량 result="bypass" 77,672 (hit·miss 증가 0)   sum by (result)(increase(patchstep_cache_requests_total[180s]))
+[피크] 앱 HTTP 요청 증가량 manifest 200: 62,242 · worlds 200: 15,431 (합 77,673, 비200 0)
+[피크] 앱 DB 오류 증가량 0
+[피크] 앱 측 p95(sre:sli_latency_p95:seconds_rate5m) 최대 0.246 s
+[전체] API Ready 파드 수 최대 2 · 재시작 증가 0 · Patchstep 알림 발화 없음
+[전체] patchstep ns 송신 최대 0.71 MB/s (PatchstepEgressSpike 임계 1 MiB/s 미만 — 오탐 없음)
+# 앱 집계(77,673)와 k6 피크(78,418)의 차이 745건(0.95%)은 피크 창을 k6 시작 시각으로 계산한 근사와 increase() 외삽 차이로 본다(5xx·연결 실패 0).
+
+### 2-4. 노드·파드 자원 (kubectl top, 15초 간격, 피크 구간 00:05:46~00:08:20 KST)
+worker-1 CPU 44~52% · 메모리 65~66% | worker-2 CPU 33~36% · 메모리 17%
+patchstep-api ×2: 각 482~501m (limit 500m에 고정 = CPU 스로틀링) · 메모리 51~62Mi
+envoy-patchstep-gw ×2: 74~125m · k6 파드: 243~278m · 메모리 74~95Mi (limit 512Mi)
+# 전체 표본은 저장소 밖 기록, 위는 범위 요약.
+
+### 2-5. 해석 (개선 전 병목)
+- 목표 480 RPS에 못 미쳐 피크 평균 435.7 RPS(90.8%)에서 포화: k6 VU 120개가 모두 응답 대기 중이라 7,981회를 못 보냄(dropped_iterations). 피크 p95 348.0 ms로 목표 250 ms 초과(+39%). 에러는 0건.
+- 병목은 DB가 아니라 API 파드 CPU다: API 파드 2개가 모두 limit 500m에 붙어 있었고(합 0.999 core), DB VM CPU는 최대 13.2%였다. 모든 요청이 매번 DB 조회 + 응답 서명(HMAC)·JSON 직렬화를 하므로 요청당 앱 CPU 비용이 처리량을 결정했다.
+  → 계획 문서의 가설("DB CPU 포화")과 다르다. 리포트·포스트모템에 실측대로 적는다(측정 전 수치를 결과처럼 쓰지 않음).
+- 앱 측 p95(0.246 s)보다 k6 p95(0.348 s)가 약 100 ms 크다: 엣지 Nginx·Envoy·네트워크 구간과 CPU 스로틀링으로 생긴 대기열 시간으로 본다(구간별 분해는 하지 않음 — 한계).
+- 한계: k6가 worker-1에서 API 파드 1개·Envoy 1개·Valkey와 같은 노드를 쓴다(H-01). k6 CPU는 최대 278m로 limit 1000m의 28%라 부하 발생기 쪽 포화는 아니다.

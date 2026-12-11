@@ -148,10 +148,12 @@ variable "upstream_fail_timeout" {
   }
 }
 
+# 초기 배포는 default = false였고, S2 개선(개선 전 측정: 피크 435.7 RPS·p95 348 ms, API 파드 CPU limit 포화)으로
+# default = true(L1 TTL 15s)로 바꿨다. -var로만 켜면 이후 apply에서 되돌아가므로 .tf default로 관리한다(교차 검토 H-06).
 variable "cache_enabled" {
-  description = "edge-nginx L1 응답 캐시 활성화 여부 (S2에서 true 전환)"
+  description = "edge-nginx L1 응답 캐시 활성화 여부 (S2 개선에서 default true로 변경하는 .tf 커밋으로 관리)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "stale_enabled" {

@@ -1,0 +1,16 @@
+# [요약] k6 'Request Failed' 경고 줄은 저장 전에 요약했다(개수·종류·앞부분 표본).
+request_failed_lines=0
+request_failed_by_kind=none
+request_failed_samples=0
+# [본문] 위 경고를 뺀 나머지 줄(마스킹 뒤 순서 유지)
+time="2026-12-11T15:05:45Z" level=warning msg="Insufficient VUs, reached 120 active VUs and cannot initialize more" executor=ramping-arrival-rate scenario=s2_growth
+=== Patchstep S2 성장 시나리오 k6 요약 ===
+실행시간: 449.7초 (피크 180.0초) | vus_max=120 | dropped_iterations=7981
+[전체] 요청=124018건 | 평균RPS=275.8 | p50=187.3ms p90=293.6ms p95=322.6ms p99=383.0ms | 실패율=0.000%
+[피크] 요청=78418건 | 평균RPS=435.7 | p50=244.6ms p90=310.3ms p95=348.0ms p99=397.9ms | 실패율=0.000%
+[피크 성공 응답만] p50=244.6ms p90=310.3ms p95=348.0ms p99=397.9ms
+[피크 상태] 2xx=78418 4xx=0 5xx=0 연결실패(0)=0 본문파싱실패=0
+[피크 캐시] X-Cache-Status(HIT=0 MISS=0 EXPIRED=0 STALE=0 NONE=78418) | cache_source(valkey=0 db=78418 none=0)
+[임계값] 전체판정=FAIL (http_req_duration{phase:peak}:p(95)<250=FAIL, http_req_failed{phase:peak}:rate<0.005=PASS, http_req_failed:rate<0.005=PASS, http_req_duration{phase:peak,expected_response:true}:p(95)<250=FAIL)
+K6_SUMMARY_JSON {"scenario":"s2_growth","duration_s":449.67,"peak_duration_s":180,"vus_max":120,"dropped_iterations":7981,"endpoints":{"overall":{"manifest":99419,"worlds":24599},"peak":{"manifest":62858,"worlds":15560}},"overall":{"requests":124018,"avg_rps":275.8,"duration_ms":{"p50":187.25,"p90":293.61,"p95":322.61,"p99":382.99},"failed_rate":0,"status":{"0":0,"2xx":124018,"4xx":0,"5xx":0,"other":0},"x_cache_status":{"HIT":0,"MISS":0,"EXPIRED":0,"STALE":0,"UPDATING":0,"REVALIDATED":0,"BYPASS":0,"NONE":124018,"OTHER":0},"cache_source":{"valkey":0,"db":124018,"none":0,"other":0},"body_parse_failed":0},"peak":{"requests":78418,"avg_rps":435.66,"duration_ms":{"p50":244.6,"p90":310.34,"p95":347.99,"p99":397.95},"duration_ok_ms":{"p50":244.6,"p90":310.34,"p95":347.99,"p99":397.95},"failed_rate":0,"status":{"0":0,"2xx":78418,"4xx":0,"5xx":0,"other":0},"x_cache_status":{"HIT":0,"MISS":0,"EXPIRED":0,"STALE":0,"UPDATING":0,"REVALIDATED":0,"BYPASS":0,"NONE":78418,"OTHER":0},"cache_source":{"valkey":0,"db":78418,"none":0,"other":0},"body_parse_failed":0},"thresholds":{"all_passed":false,"checks":{"http_req_duration{phase:peak}:p(95)<250":false,"http_req_failed{phase:peak}:rate<0.005":true,"http_req_failed:rate<0.005":true,"http_req_duration{phase:peak,expected_response:true}:p(95)<250":false}}}
+time="2026-12-11T15:08:58Z" level=error msg="thresholds on metrics 'http_req_duration{phase:peak,expected_response:true}, http_req_duration{phase:peak}' have been crossed"
