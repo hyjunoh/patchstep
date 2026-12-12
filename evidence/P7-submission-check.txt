@@ -1,0 +1,41 @@
+# P7 제출 검수 (D-18) — 2026-12-12 23:39 KST
+# 학번·이름은 이 파일과 모든 로그에 쓰지 않는다. 최종 zip 이름·보고서 표지는 사용자가 저장소 밖 스크립트로 직접 채운다(사용자 결정).
+
+## 1. 보고서 (M-10)
+- docs/REPORT.md = docs/REPORT.pdf 내용 동일: 제목 47(+표지 h1)·단위 수치·증거 경로 36·표지 문구 누락 0, Mermaid 4개 오류 0 (evidence/P6-ai-harness.txt 9~11절)
+- PDF 23쪽 = 표지 1 + 본문 22 → 안내문 "본문 10~30쪽" 충족, 표지 쪽 번호 없음, 2~23쪽 "n / 23"
+
+## 2. README·공개 저장소 (W-04)
+- README.md: 공개 저장소 https://github.com/hyjunoh/patchstep, 이미지 hyjunoh/patchstep-api:5658d0b, 구성도, 핵심 실측 요약표(미충족 1행 포함), 재현 7단계 (Gemini 031 작성 → Claude 대조, ai-log)
+- 비로그인 접근(인증 헤더 없는 curl): 저장소 페이지 HTTP 200, raw README HTTP 200
+- CI(iac-sec-ci, push 이벤트): 직전 push 7988f31까지 5회 연속 success. 이 파일을 담은 최종 커밋의 CI 결과는 push 직후 GitHub Actions(gh run list)로 확인해 사용자에게 보고한다(이 파일 자신에는 기록할 수 없음).
+
+## 3. 제출본 스테이징·zip 검증 (M-11) — 기준 커밋 41fc60d
+- 방법: git archive HEAD(추적 파일만 — .gitignore 대상은 원래 없음) → 저장소 밖 스테이징 → 사용자 결정으로 계획·하네스 문서 제외(docs/PLAN.md, docs/EXECUTION_PROMPT.md, CLAUDE.md, .claude/). aiops/(AIOps 진단 구성요소, aiops/CLAUDE.md·aiops/.claude/settings.json 포함)는 시스템 구성요소라 포함
+- 스테이징 파일 195개 | D-18 제외 목록(.terraform/, *.tfstate*, 실제 *.tfvars, tfplan*, .env, *.ovpn, *kubeconfig*, 키 파일, .agy-calls/, settings.local.json, evidence/raw/, *.raw.log, node_modules/) + 계획·하네스 문서 → 0건
+- 필수 존재: README.md, docs/REPORT.md, docs/REPORT.pdf, docs/report-print.css, THIRD_PARTY.md, ai-log.md, terraform/, scenarios/, evidence/, app/, k8s/, scripts/, tests/, aiops/ → 전부 있음
+- gitleaks detect --no-git (스테이징) → no leaks found
+- 시험 zip(Windows tar.exe -a, 사용자 스크립트와 같은 방식, 자리표시자 상태): 항목 195, 백슬래시 경로 0, 최상위 patchstep/ 하나, 제외 목록 0건, zip 무결성 검사 통과, 압축 해제본 = 스테이징(diff 없음), 압축 해제본 gitleaks no leaks found, 1.9 MB
+- 전체 커밋 이력 gitleaks detect --log-opts="--all" → no leaks found
+
+## 4. 루브릭 29항목 증거 대조 (스테이징 기준 파일 존재)
+- [x] A1.1·A1.2·A1.3·A2.5·A7.1: evidence/P1-design-check.txt, docs/REPORT.md → OK (보고서 1장(기획)·2장(설계))
+- [x] A2.1·A3.1: evidence/P2-service-verify.txt, evidence/P3-cicd-argocd.txt, evidence/P5-full-recreate.txt → OK
+- [x] A2.2·A4.2: evidence/S1-node-failover.txt, evidence/S1-db-rpo-rto.txt → OK
+- [x] A2.3·A4.1: evidence/S2-load-cache.txt → OK
+- [x] A2.4·A5.1: evidence/P4-security-access.txt, evidence/S4-egress-rotation.txt → OK
+- [x] A3.2: evidence/P5-full-recreate.txt, evidence/P7-submission-check.txt → OK (P7 증거는 이 파일(커밋 후 포함))
+- [x] A3.3·A5.2·A5.3: evidence/P1-iac-gates.txt, evidence/P3-cicd-argocd.txt, evidence/S5-sbom-patch.txt → OK
+- [x] A4.3: evidence/P3-observability-slo.txt → OK
+- [x] A4.4: evidence/S1-db-rpo-rto.txt → OK
+- [x] A5.4: evidence/P0-preflight.txt, evidence/P6-secrets-license.txt, evidence/P7-submission-check.txt, THIRD_PARTY.md → OK
+- [x] A6.1·A6.2·A6.3: evidence/P6-ai-harness.txt, ai-log.md → OK (ai-log 실제 오류 2건+)
+- [x] A7.2·A7.3: evidence/P6-finops-scale.txt, docs/REPORT.md → OK (보고서 6-3절(⑦ 창의·상용화 — 비용·확장))
+- [x] A8.1·A8.2·A8.3·A8.4: evidence/S1-node-failover.txt, evidence/S1-db-rpo-rto.txt, evidence/S2-load-cache.txt, evidence/S4-egress-rotation.txt, evidence/S5-sbom-patch.txt, evidence/P5-postmortems-check.txt, scenarios/S1-outage/timeline.csv, scenarios/S1-outage/postmortem.md, scenarios/S2-growth/timeline.csv, scenarios/S2-growth/postmortem.md, scenarios/S4-security/timeline.csv, scenarios/S4-security/postmortem.md, scenarios/S5-cve/timeline.csv, scenarios/S5-cve/postmortem.md → OK
+루브릭 ID 합계: 29
+- ai-log.md: 59항목, 이 중 판정이 틀림·부분·대체로 맞음인 실제 오류 기록 45항목 (A6 "실제 오류 2건+" 충족)
+
+## 5. 남은 사람 작업
+- 최종 push 승인 → CI 결과 확인(GitHub Actions)
+- 사용자 실행 스크립트(저장소 밖): 제출본 사본의 보고서 표지 {{STUDENT_ID}}·{{NAME}} 채움 → PDF 재생성 → `학번_이름_최종과제.zip` 생성·제외 목록 재검사 (값은 Claude·저장소·로그에 남지 않음)
+- 2026-12-14 12:00 전 LMS 업로드, 제출 뒤 Solid Cloud 자원 유지/정리(terraform destroy) 결정

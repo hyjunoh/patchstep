@@ -56,6 +56,8 @@
   - [x] 제출용 보고서(결정 11, 2026-12-12 15:20~16:05 KST): Gemini 023 작성(552.3초) → Claude 검토 1차(수치 469개 대조·AWS 공개 가격 JSON으로 단가 확인) → 정정 6건 → Gemini 024 반영(259.2초) → 2차 검토 통과 → 새 `docs/REPORT.md` 80.8KB·`docs/REPORT.pdf` 16쪽(본문 14쪽, 제목·수치 MD=PDF), 상세본 `docs/REPORT-detail.md` 보존, `evidence/P6-finops-scale.txt`(상시 $160.96/월·사용자당·1,000건당·10배/100배), 포스트모템 참조를 상세본으로 변경
   - [x] 제출용 보고서 서사형 리라이팅(2026-12-12 저녁): Gemini 시범 025(0·1장·5-2) → 사용자 톤 승인 → 확장 026(2~7장·부록) → Claude 보존 대조·정정 6건 → `docs/REPORT.md` 74.9KB·`docs/REPORT.pdf` 16쪽(콜아웃 4개, 제목·수치 MD=PDF) → 사용자 육안 검수 10건 마감 조판(Gemini 027, 인쇄 스타일 `docs/report-print.css` 분리) → 15쪽·쪽 번호 → 과제 흐름 목차 재편·실습 W14 톤·디자인 개편(Gemini 028) → 23쪽 → 제출 마감(단독 표지·근거 안내 부록 A 일원화·조판, Gemini 029·030) → 23쪽(표지 1 + 본문 22) → 엔지니어링 인사이트 박스 4개 삭제(사용자 결정, 본문 중복), 커밋은 사용자 `git diff` 확인 후
 - [ ] P7 최종 push·zip·검수 (D-18)
+  - [x] README 최종본(Gemini 031)·제출용 보고서 커밋 41fc60d, 제출본 스테이징(계획·하네스 문서 제외, 사용자 결정)·시험 zip 검증·루브릭 29항목 대조 → `evidence/P7-submission-check.txt`
+  - [ ] 최종 push·CI 확인 → 사용자 스크립트로 학번·이름 채운 zip 생성(Claude는 값을 보지 않음) → LMS 업로드
 
 ## P0 진행 상세
 - [x] 실행 폴더 `patchstep/`(형제: `final-planner/`, `lab1/`) 및 `docs/PLAN.md`·`docs/EXECUTION_PROMPT.md` 사본 확인, 사용자 이름 절대 경로 0건
@@ -198,5 +200,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P7: 공개 GitHub 최종 push·CI Green 확인 → 학번·이름을 사용자에게 다시 물어 `{{STUDENT_ID}}_{{NAME}}_최종과제.zip` 생성(제외 파일 0건 검사) → 루브릭 대조 `evidence/P7-submission-check.txt` → 사용자 LMS 업로드(마감 2026-12-14 12:00). README 상태 줄 갱신.
+- P7: 공개 GitHub 최종 push·CI Green 확인 → (사용자 결정 2026-12-12: 학번·이름은 사용자 실행 스크립트로 직접 입력, Claude는 값을 받지 않음) `{{STUDENT_ID}}_{{NAME}}_최종과제.zip` 생성(제외 파일 0건 검사) → 루브릭 대조 `evidence/P7-submission-check.txt` → 사용자 LMS 업로드(마감 2026-12-14 12:00). README 상태 줄 갱신.
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).
