@@ -348,3 +348,10 @@
 - 확인 방법: `git diff -U0`로 범위 확인, 5-7·5-8 시각·건수를 `evidence/S4-egress-rotation.txt`·`evidence/S5-sbom-patch.txt`·timeline과 대조, 인용 근거(`evidence/P0-preflight.txt` 13-3절, 교차 검토 S-03 "DB 인증 불일치 창") 원문 확인, 추가 줄의 IP·사용자 이름 0건
 - 판정: **맞음**(수치 오류 미발견) — 대조 중 Claude 자신의 기록 오류 적발: S5 준비·결정 9 시각을 PROGRESS·ai-log·증거에 "07:30·07:35 KST"로 적었으나, 실제는 세션 중단(07:15~12:45) 뒤 12:50~12:53 KST(파일 수정 시각·커밋 시각으로 확인) → 4개 파일(초안이 옮겨 적은 REPORT 포함) 정정. Git Bash의 `TZ=Asia/Seoul`이 적용되지 않아 UTC로 나오는 점도 확인.
 - 재발 방지: 기록 시각은 추정하지 않고 `date`·커밋 시각으로 찍는다(세션 중단이 있으면 특히).
+
+### [P5] Gemini 초안 — `bootstrap-cluster.sh`(020)·포스트모템 4편(021) (2026-12-12 13:40 KST)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 020 455.8초·도구 46회, 021 329.2초·도구 33회, 거부 0·`--out` 밖 변경 0) 초안 → Claude 정적 검사·사실 대조
+- AI 결과 요약: 020 — 빈 새 클러스터 8단계 복구 스크립트(preflight·labels·gateway·secrets-check·observability·argocd·rbac·verify, 멱등 `helm upgrade --install`·`kubectl apply`, Secret은 존재만 확인하고 없으면 rc=3, `--dry-run`, 단계별 UTC·소요 출력, patchstep 앱은 Argo CD가 배포). 021 — 수업 TEMPLATE 양식 포스트모템 4편(S1은 하위 사건별 소표).
+- 확인 방법: 020 shellcheck(SC2088 1건 — 표시용 `~`라 억제 주석), Helm 저장소 URL 3개를 로컬 `helm repo list`와 대조(초안의 TODO 해소), Envoy 배포 이름 `envoy-patchstep-gw`·`create-app-secret.sh --from-tfvars`·Grafana Secret 이름을 실제 파일·클러스터와 대조. 021 Python 자동 대조(본문 시각·단위 수치 ↔ 증거·timeline, timeline 행 ↔ 본문) → 미일치 9건 수동 확인(`evidence/P5-postmortems-check.txt`).
+- 판정: **맞음**(020은 실행 검증 전 — P5 재생성에서 확인, 021 수치 오류 0) — 미일치 9건은 모두 정밀 시각 차 계산값·KST/epoch 표기 차이.
+- 재발 방지: 해당 없음(초안 결함 없음). 020은 실제 실행 결과를 P5 증거에 남긴다.
