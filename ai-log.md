@@ -355,3 +355,30 @@
 - 확인 방법: 020 shellcheck(SC2088 1건 — 표시용 `~`라 억제 주석), Helm 저장소 URL 3개를 로컬 `helm repo list`와 대조(초안의 TODO 해소), Envoy 배포 이름 `envoy-patchstep-gw`·`create-app-secret.sh --from-tfvars`·Grafana Secret 이름을 실제 파일·클러스터와 대조. 021 Python 자동 대조(본문 시각·단위 수치 ↔ 증거·timeline, timeline 행 ↔ 본문) → 미일치 9건 수동 확인(`evidence/P5-postmortems-check.txt`).
 - 판정: **맞음**(020은 실행 검증 전 — P5 재생성에서 확인, 021 수치 오류 0) — 미일치 9건은 모두 정밀 시각 차 계산값·KST/epoch 표기 차이.
 - 재발 방지: 해당 없음(초안 결함 없음). 020은 실제 실행 결과를 P5 증거에 남긴다.
+
+### [P5] Claude 안내 오류 — CKS kubeconfig 경로 (2026-12-12 14:15 KST)
+- 사용 모델: Claude(재생성 절차 안내) / 적발: 사용자 실행 결과(`/home/cloud/.kube/` 없음)
+- AI 결과 요약: 새 CKS control 노드에서 `~/.kube/config`를 scp로 가져오라고 안내했으나, 이 노드의 kubeconfig는 `/etc/kubernetes/admin.conf`(root 0600)뿐이었다.
+- 확인 방법: 사용자가 `ls -l`로 두 경로 확인 → `sudo install -m 600 -o cloud`로 홈에 복사 → scp → 원격 사본 삭제(Claude는 kubeconfig 파일을 열지 않고 `kubectl get nodes`로만 확인)
+- 판정: **틀림**(사람 왕복 2회, kubeconfig 확보 구간 약 13분에 포함)
+- 재발 방지: 런북에 위 3단계 명령을 고정한다(REPORT 7장 개선 후보).
+
+### [P5] Claude 누락 — `sync-endpoints.sh` known_hosts 옛 키 (2026-12-12 14:33 KST)
+- 사용 모델: Claude(재생성 순서 설계) / 적발: 스크립트 1차 실행 실패(`REMOTE HOST IDENTIFICATION HAS CHANGED`)
+- AI 결과 요약: 새 edge·DB VM이 이전과 같은 사설 IP를 받아 PC `known_hosts`의 옛 호스트 키와 충돌했다. `restore.sh`는 옛 키를 정리하지만 `sync-endpoints.sh`는 그렇지 않다는 점을 재생성 순서에 반영하지 않았다.
+- 확인 방법: terraform output으로 읽은 두 IP에 `ssh-keygen -R`(IP 미출력) → 재실행 5단계 모두 성공(15초)
+- 판정: **틀림**(16초 지연, 서비스 영향 없음 — 재생성 중)
+- 재발 방지: 개선 후보 — `sync-endpoints.sh`에 `ssh-keygen -R` 추가(제출 범위에서는 증거·리포트에 기록만).
+
+### [P5] Claude 전제 오류 — 결정 9 "재생성하면 엣지 커널 해소" (2026-12-12 14:40 KST)
+- 사용 모델: Claude(S5 결정 9 선택지 설명) / 적발: P5 재생성 뒤 `s5-scan.sh edge p5`
+- AI 결과 요약: "재부팅 없이 P5로 미룸" 선택지를 설명하며 새 VM이 새 커널로 부팅될 것처럼 전제했으나, 새 VM도 템플릿 커널 6.8.0-71로 부팅되고 unattended-upgrade는 -155를 설치만 했다(`reboot-required`, 커널 CRITICAL 957 그대로).
+- 확인 방법: 스캔 결과(사용자 영역 0/0, 커널 957 = fixed 465·affected 492) + `uname -r` + `/var/run/reboot-required` + `/boot` 목록
+- 판정: **틀림** — 사용자에게 다시 보고, 사용자 결정으로 잔여 위험 확정(PROGRESS 결정 9 추가).
+- 재발 방지: "재생성으로 해결" 주장은 부팅 커널 출처(템플릿)와 패치 적용 시점(설치 vs 재부팅)을 확인한 뒤 한다. 개선안(패치된 템플릿 또는 cloud-init `package_reboot_if_required`)은 리포트에 기록.
+
+### [P5] Gemini 020 실행 검증 — `bootstrap-cluster.sh` (2026-12-12 14:30 KST)
+- 사용 모델: Gemini(020 초안) → 실제 새 클러스터에서 실행
+- AI 결과 요약: 1차 61초(preflight·labels·gateway 통과, Secret 없음 rc=3 의도대로 정지) → 사용자 Secret 생성 → 2차 253초 rc=0(observability 139초·argocd 64초·rbac·verify), Argo CD patchstep-app Synced/Healthy 35초.
+- 확인 방법: 단계별 UTC·소요 출력, `kubectl get nodes/pods`, Argo CD Application 상태, 뒤이은 엣지 경유 200
+- 판정: **맞음**(수정 없이 실행 성공, 멱등 재실행 확인)

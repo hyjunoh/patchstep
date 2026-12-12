@@ -1,0 +1,99 @@
+# P5 최종 제출 코드 전체 destroy → apply 재생성 (D-04)
+# 작성: 2026-12-12 KST · 최종 코드 HEAD 4a5b525(이미지 5658d0b) · IP는 기록하지 않는다(****)
+# 판정 기준(D-04): 최종 코드(worker_size=2, cache·stale·egress_lockdown·security_patch 모두 true) 전체 destroy → 콘솔 0 → apply(terraform_data 동일 경로)
+#   → bootstrap-cluster.sh → sync-endpoints --mode=workers --with-db-egress → restore.sh + 권한·앱 접속(200/Access denied)으로 Secret 일치
+#   → Argo CD 자동 복구 → 엣지 경유 /healthz·/api/v1/manifest 200 · 총 소요(목표 ≤ 30분)
+
+## 0. 사전 준비
+# 사용자: terraform.tfvars db_app_password를 S4 로테이션 값으로 동기화(값은 k8s Secret → 클립보드 → 에디터, 화면·AI 미노출), http_allowed_cidrs의 워커 /32 2개 제거(H-05)
+$ bash scripts/backup.sh   # 04:35:18Z
+[회차 1/1] patchstep-20261212T043518Z.sql.gz 1458B sha256=OK rows=5 last_row_time="2026-12-11 21:53:15"(S4 더미 9.9.3 포함)
+# 최종 코드 확인: worker_size=2 · upstream 1/5s · cache_enabled·stale_enabled·egress_lockdown·security_patch_enabled = true (plan 출력으로 확인, 아래 2절)
+
+## 1. 전체 destroy
+P5 시작 = 2026-12-12T04:35:41.845Z
+$ terraform -chdir=terraform plan -destroy → Plan: 0 to add, 0 to change, 6 to destroy
+  (cks cluster·ssh_keypair · db_mariadb vm·db_firewall_policy · edge_nginx vm·edge_config_apply — 예상 범위)
+$ terraform -chdir=terraform destroy -auto-approve   # 04:35:48.3Z → 04:37:49.4Z (2분 1초), "Destroy complete! Resources: 6 destroyed."
+  edge vm 15s · db vm 15s · cks cluster 2m0s
+# 콘솔: Instances 0 · CPU 0/8 · Memory 0/16 GiB · Volumes 0 · Kubernetes cluster 0 (Guest Network 2·공인 IP 1은 계정 기본 자원) → evidence/P5-console-zero-masked.png
+
+## 2. 전체 apply (1차 — CKS 실패)
+$ terraform -chdir=terraform plan -out=<저장소 밖>   # 04:40:40Z, Plan: 6 to add
+  + worker_size = 2 · control_nodes_size = 1 · noderootdisksize 20
+  + cache_enabled = true · stale_enabled = true · egress_lockdown = true · security_patch_enabled = true · upstream_max_fails = 1 · upstream_fail_timeout = "5s"
+$ conftest test <정제 plan JSON> -p terraform/policies → 9 tests, 9 passed
+$ terraform apply <plan>
+  keypair 0s · db vm 21s · db_firewall_policy 0s · edge vm 36s
+  edge_config_apply 21m58s — 새 VM(템플릿 Ubuntu 24.04.3, 커널 6.8.0-71)에서 SECURITY_PATCH 블록의 unattended-upgrade가 밀린 보안 패키지 229개 설치(1 vCPU)
+    → nginx -t ok · ufw Default deny (incoming), deny (outgoing) · nginx-health ok
+  Error: {"errorcode":530,"errortext":"Provisioning the control VM failed in the Kubernetes cluster : k8s-patchstep"}
+  → state에 cluster 없음. 콘솔에 control VM이 Error 상태로 남음(CPU 2/8·메모리 4/16 GiB = edge·db만 사용, 쿼터 원인 아님) → 사용자가 콘솔에서 삭제
+
+## 3. CKS 재시도 (1회)
+$ terraform plan → Plan: 1 to add (module.cks.cloudstack_kubernetes_cluster.patchstep_cks만), 05:05:24Z · conftest 9/9
+$ terraform apply   # 05:05:33.9Z → 05:09:50.0Z, "Creation complete after 4m16s", "Apply complete! Resources: 1 added"
+# kubeconfig: CKS control 노드의 /etc/kubernetes/admin.conf(root 0600) — 사용자가 sudo install로 홈에 복사 → scp → 원격 사본 삭제(Claude 미열람)
+#   (처음 안내한 ~/.kube/config 경로는 이 노드에 없어 왕복 2회 — 아래 7절)
+$ kubectl get nodes → control 1 + worker 2, 모두 Ready, v1.32.5
+
+## 4. 클러스터 부트스트랩 (scripts/bootstrap-cluster.sh, Gemini 020)
+$ bash scripts/bootstrap-cluster.sh --step all   # 1차 05:23:12Z → 05:24:13Z (61초)
+  preflight 0s · labels 1s(이름순 worker-1=role=core-ops, worker-2=role=workload) · gateway 60s(Envoy Gateway v1.8.6 + Gateway 4종, Programmed)
+  secrets-check → rc=3 (patchstep/patchstep-secret·monitoring/grafana-admin 없음 — 의도된 정지)
+# 사용자 별도 Git Bash: create-app-secret.sh --from-tfvars(DB 비밀번호는 tfvars, SIGNING_KEY·DEPLOY_TOKEN 새 난수) · create-grafana-secret.sh(비출력 입력)
+$ bash scripts/bootstrap-cluster.sh --step all   # 2차 05:26:13Z → 05:30:26Z (253초), rc=0
+  preflight 1s · labels 0s(유지) · gateway 10s(멱등) · secrets-check 0s
+  observability 139s(kps 94.6.0 · metrics-server 3.13.1 · slo-rules · Grafana SLO 대시보드 ConfigMap)
+  argocd 64s(Argo CD 10.2.2, core-ops 메모리 46% < 85% → 전체 모드, AppProject·Application patchstep-app 적용)
+  rbac 1s(rbac-readonly → rbac-remediate) · verify 38s
+  Argo CD patchstep-app: +5s Synced/Progressing rev 4a5b525 → +35s Synced/Healthy
+  → GitHub에서 patchstep-api 2개(hyjunoh/patchstep-api:5658d0b)·valkey·NetworkPolicy/patchstep-egress-allow 자동 복구, 전체 클러스터 비 Running 파드 0
+
+## 5. 엔드포인트 동기화 · 복원
+$ bash scripts/sync-endpoints.sh --mode=workers --with-db-egress   # 1차 05:34:35Z rc=1
+  단계 1 edge-nginx scp 실패: "REMOTE HOST IDENTIFICATION HAS CHANGED" — 새 edge VM이 같은 사설 IP를 받아 PC known_hosts의 옛 키와 충돌
+  → ssh-keygen -R <edge>·<db> (IP는 terraform output으로만 읽음)
+$ bash scripts/sync-endpoints.sh --mode=workers --with-db-egress   # 2차 05:34:51Z → 05:35:06Z (15초) rc=0
+  단계 1 edge-nginx 성공 · 2 db-mariadb 성공 · 3 mariadb ep 성공(:3306) · 4 egress-db np 성공(/32:3306) · 5 monitoring ep 성공(edge·db :9100)
+$ bash scripts/restore.sh ~/dr-backup/patchstep-20261212T043518Z.sql.gz   # 05:35:11Z → 05:35:12Z (1초)
+  로컬 sha256 OK → 원격 복구 rows=5 data_sha256=4d4dca9b6d20 → .meta 대조 MATCH (rows=5/5)
+
+## 6. 검증 (2026-12-12T05:35:39Z)
+$ kubectl exec <patchstep-api> -- python(pymysql, 파드 안 Secret 값 사용 — 값은 파드 밖으로 나오지 않음)
+  SHOW GRANTS FOR CURRENT_USER():
+    GRANT USAGE ON *.* TO `patchstep_app`@`10.0.%`
+    GRANT SELECT, INSERT, UPDATE, DELETE ON `patchstep`.* TO `patchstep_app`@`10.0.%`      → 최소 권한
+  SELECT COUNT(*), MAX(patch_version) FROM manifests → (5, '9.9.3')                         → 복원 데이터
+  틀린 비밀번호 접속 → 1045 Access denied for user 'patchstep_app'                           → Secret=DB 일치·오입력 거부
+$ curl -sS -D - http://{{EDGE_IP}}/healthz → 200 · Server: nginx · X-Cache-Status: MISS · {"status":"ok","db":"ok","valkey":"ok"}
+$ curl -sS -D - http://{{EDGE_IP}}/api/v1/manifest → 200 · X-Cache-Status: MISS · {"latest_version":"9.9.3",...}
+$ curl (1초 뒤 재요청) → 200 · X-Cache-Status: HIT
+$ bash scripts/s5-scan.sh edge p5 (결정 9 재확인)
+  edge Ubuntu 24.04.3 · dpkg 692 · nginx 1.24.0-2ubuntu7.21 · openssl 3.0.13-0ubuntu3.18 · Server: nginx
+  사용자 영역 CRITICAL 0 · HIGH 0 / 커널 CRITICAL 957(fixed 465·affected 492) · HIGH 14,867
+  uname -r 6.8.0-71-generic · /var/run/reboot-required 있음 · /boot에 vmlinuz-6.8.0-155·-71
+  → 새 VM도 템플릿 커널로 부팅되고 unattended-upgrade가 새 커널을 "설치만" 함 — 재생성으로는 해소되지 않음(결정 9 전제 정정, 사용자 결정: 잔여 위험 확정)
+
+## 7. 소요 시간 판정
+| 구간                                         | 시각(UTC)                 | 소요        | 비고 |
+|----------------------------------------------|---------------------------|-------------|------|
+| 시작 → destroy 완료                          | 04:35:41.8Z → 04:37:49.4Z | 2분 8초     | |
+| 콘솔 0 확인 · plan · Conftest                | → 04:40:40Z(plan)         | 약 3분      | 사람 확인 포함 |
+| apply 1차(edge 설정 21분 58초 · CKS 530 실패) | → 약 05:03Z               | 약 22분     | 보안 패키지 229개 |
+| 콘솔 정리 · 재시도 plan                       | → 05:05:24Z               | 약 2분      | 사람 |
+| CKS 재시도 apply                             | 05:05:33.9Z → 05:09:50.0Z | 4분 16초    | |
+| kubeconfig 확보                              | → 05:23:12Z               | 약 13분     | 사람, 경로 안내 왕복 |
+| 부트스트랩 1차 · Secret 생성 · 2차           | 05:23:12Z → 05:30:26Z     | 7분 14초    | Argo CD 자동 복구 35초 |
+| 승인 대기 · sync(1회 실패 포함) · restore · 검증 | 05:30:26Z → 05:35:39Z  | 5분 13초    | |
+| **총 (시작 → 엣지 경유 200·데이터 확인)**    | 04:35:41.8Z → 05:35:39Z   | **59분 57초** | **목표 ≤ 30분 미충족** |
+# 기계 작업만(사람 대기·확인 약 22분 제외 [추정]): 약 38분 — edge 보안 패치 22분과 CKS 실패 재시도가 대부분
+
+## 8. 한계·발견·개선 후보
+- 목표 미충족(59분 57초). 가장 큰 구간은 새 edge VM의 SECURITY_PATCH(unattended-upgrade 229개, 21분 58초) — S5 기간 최신 VM에서는 26.4초였다.
+  → 개선 후보: 패치된 템플릿 이미지 사용, 또는 cloud-init 첫 부팅 package_upgrade + package_reboot_if_required: true(서비스 투입 전 패치·재부팅), edge 패치를 서비스 경로 복구 뒤로 분리.
+- CKS control VM 배포 실패(530) 1회 — Solid Cloud 측 원인 미확인, 콘솔 Error 잔재 정리 뒤 재시도로 해결. 런북에 "530 → 콘솔 정리 → 1회 재시도, 2회 연속 시 중단·보고" 추가.
+- edge 커널: 재생성 뒤에도 가동 6.8.0-71·reboot-required·CRITICAL 957 — "설치 ≠ 적용"이 재생성으로도 반복. 사용자 결정으로 잔여 위험 확정, 개선은 위 cloud-init 첫 부팅 재부팅안(리포트 기재).
+- sync-endpoints.sh는 known_hosts 옛 키를 정리하지 않는다(restore.sh는 정리) → 같은 IP 재생성 때 1회 실패. 개선 후보: sync-endpoints에 ssh-keygen -R 추가.
+- kubeconfig 경로(/etc/kubernetes/admin.conf, root 0600)를 런북에 고정하지 않아 사람 왕복 발생.
+- Argo CD 새 설치의 초기 admin Secret은 사용자가 별도 터미널에서 변경·삭제(P3와 같은 절차).
