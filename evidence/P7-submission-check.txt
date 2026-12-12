@@ -57,3 +57,4 @@
 - .agents/hooks.json(Gemini 실행기 비밀 차단 훅 설정)도 .claude/와 같은 하네스 설정으로 보고 제출본에서 제외 → 제출본 199개, 제외 목록 검사 정규식에 .agents/ 추가
 - 더미 값 시험: 최상위 학번 폴더 하나 True, 항목 199, 제외 목록 0건, 자리표시자 0, PDF 25쪽, .agents 항목 0 → 시험 zip 삭제
 - docs/reviews/(Gemini 교차 검토 원문 5개)도 사용자 결정으로 제외 — 지적 건수·채택/기각·적발 결함은 ai-log.md 교차 검토 항목에 요약돼 A6 요건은 ai-log.md로 충족, 원문은 공개 저장소에 유지 → 제출본 194개, 제외 목록 검사 정규식에 docs/reviews/ 추가
+- docs/PROGRESS.md(단계 체크리스트·컷·사전 결정 — 세션 재개용 진행 관리 문서)도 계획·하네스 문서와 같은 성격으로 보고 사용자 결정으로 제외, 실측 내용은 evidence/·ai-log.md·보고서에 있음. docs/REPORT-detail.md는 포스트모템 4편(10곳)·README가 절 번호로 인용해 유지 → 제출본 193개, 제외 목록 검사 정규식에 docs/PROGRESS.md 추가

@@ -58,7 +58,7 @@
 - [ ] P7 최종 push·zip·검수 (D-18)
   - [x] README 최종본(Gemini 031)·제출용 보고서 커밋 41fc60d, 제출본 스테이징(계획·하네스 문서 제외, 사용자 결정)·시험 zip 검증·루브릭 29항목 대조 → `evidence/P7-submission-check.txt`
   - [x] 화면 캡처 4장 보강(2026-12-13, 사용자 결정·촬영, 제출 직전 현재 상태): Argo CD Synced/Healthy·Grafana SLO(경량 트래픽 사용자 승인)·CI 이력 #19~#27·엣지 `/healthz` 200 → 계정 마스킹 → `evidence/P7-cap-*.png`, 부록 A 행·부록 C 신설 → `docs/REPORT.pdf` 25쪽, 제출본 200개
-  - [x] 제출 형식 맞춤(2026-12-13, 사용자 결정): zip 최상위 폴더 = 학번 폴더, `.agents/`·`docs/reviews/` 제외(교차 검토는 `ai-log.md` 요약으로 대체) → 제출본 194개, 더미 시험 통과
+  - [x] 제출 형식 맞춤(2026-12-13, 사용자 결정): zip 최상위 폴더 = 학번 폴더, `.agents/`·`docs/reviews/`(교차 검토는 `ai-log.md` 요약으로 대체)·`docs/PROGRESS.md` 제외, `docs/REPORT-detail.md`는 포스트모템 인용으로 유지 → 제출본 193개, 더미 시험 통과
   - [ ] 최종 push·CI 확인 → 사용자 스크립트로 학번·이름 채운 zip 생성(Claude는 값을 보지 않음) → LMS 업로드
 
 ## P0 진행 상세
