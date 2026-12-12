@@ -321,14 +321,14 @@
 - 판정: **틀림**(실행 환경 결함 1·범위 결함 1, 비밀 유출 없음 — 마스킹 사본은 열지 않고 삭제, 원본·해시는 저장소 밖에 보존) — 1차 실패로 증거 보존 약 40초 지연(1차 차단은 목표 안).
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 심볼릭 링크 오류만 경고로 넘기고 나머지 tar 오류는 실패로 유지, 마스킹 사본 단계에서 `*.env`·`*.env.*` 건너뜀(shellcheck 0). 정적 검사만으로는 Windows 파일 시스템 차이를 못 잡으므로, 사고용 스크립트는 사고 전에 실제 대상으로 한 번 시험한다.
 
-### [P4] Gemini 교차 검토 018 — S5 준비물(Claude 단독)·런북 (2026-12-12 07:20 KST)
+### [P4] Gemini 교차 검토 018 — S5 준비물(Claude 단독)·런북 (2026-12-12 07:14 KST)
 - 사용 모델: Gemini(`gemini-4-neon-high`, 018, 410.0초, 도구 40회·거부 0·`--out` 밖 변경 0) 검토 → Claude 확인·수정
 - AI 결과 요약: `scripts/s5-scan.sh`·`app/Dockerfile`(trixie 다이제스트)·CI image job·`security_patch_enabled` true·15분 런북 검토 11건(상 5·중 5·하 1). 주요: S5-01 Trivy 캐시 볼륨 이름(`trivy-cache`)이 로컬 공식 볼륨(`patchstep-trivy-cache`)과 다름, S5-02 엣지 apt 락 경합·conffile·sudo 제한으로 dpkg 복구 불가(기존 VM은 `ignore_changes`라 템플릿 수정 미반영), S5-03 process substitution 마스킹·ssh stderr IP 미마스킹·grep 0건 `set -e` 중단, S5-04 로컬·CI 이미지 이원화, S5-05 trixie 실제 빌드 사전 미확인, S5-06 CRITICAL 게이트 실패 시 SBOM·시크릿 스캔 생략, S5-07~09 스크립트 세부·역추적 시간 정의·SBOM 커밋 혼입, S5-10 승인 왕복·`mark.sh 완화` 누락·롤백은 `git revert`, S5-11 `server_tokens off`는 `Server: nginx`(헤더 자체는 유지).
 - 확인 방법: `docker volume ls`(두 볼륨 존재, PROGRESS 환경 메모 대조), `terraform/modules/edge-nginx/main.tf`(apply 스크립트는 P1 VM에 구워짐·staging은 설정 4개만), CI YAML 파싱, shellcheck, 사전 시험 실행
 - 판정: **맞음**(11건 전부 채택) — Claude 수정: 캐시 볼륨 변수화·`db` 모드, ssh/curl 오류 임시 파일 동기 마스킹, Image Id 기록·trap 정리, 역추적 운영/보수 두 기준, SBOM 검증 뒤 이동, CI 순서(보고서·SBOM → 시크릿 → CRITICAL) + `steps.build.outcome` 조건, 엣지 apt `Lock::Timeout=120`·confold·`libssl3t64`(P5 새 VM부터). S5-04는 로컬 빌드·푸시 대신 **CI 수동 실행 푸시(게이트 통과 이미지만)**로 바꿔 스캔·배포 이미지를 일치시킴.
 - 놓친 것: Trivy의 Ubuntu 판별에 `/etc/lsb-release`가 필요하다는 점(아래 항목)은 검토·Claude 모두 놓쳤고 사전 시험에서 드러났다.
 
-### [P4] Claude 스크립트 결함 — `s5-scan.sh edge` 거짓 0건(OS 미인식) (2026-12-12 07:30 KST)
+### [P4] Claude 스크립트 결함 — `s5-scan.sh edge` 거짓 0건(OS 미인식) (2026-12-12 12:50 KST)
 - 사용 모델: Claude(`scripts/s5-scan.sh` 작성) / 적발: Claude 사전 시험(결과 JSON `Metadata.OS.Family = none`, `Results` 빈 배열)
 - AI 결과 요약: 엣지에서 `/etc/os-release`·`/var/lib/dpkg/status`만 복사해 `trivy rootfs`를 돌렸더니 "CRITICAL=0 HIGH=0"이 나왔다. Trivy의 Ubuntu OS 분석기는 `/etc/lsb-release`를 읽으므로 OS를 인식하지 못해 패키지를 하나도 검사하지 않은 거짓 0건이었다.
 - 확인 방법: 결과 JSON의 OS 메타데이터·Results 개수 확인 → `/etc/lsb-release` 추가 복사 뒤 재시험(OS ubuntu 24.04 인식, CRITICAL 957·HIGH 14,867 — 전부 커널)
@@ -341,3 +341,10 @@
 - 확인 방법: 감시 출력(Healthy 뒤 이미지 칸 공백) → 라벨 없이 `kubectl get pods` 직접 조회로 새 이미지 5658d0b 파드 2개 Running·Ready 확인
 - 판정: **틀림**(서비스·배포 영향 없음) — S5 '복구' 표시가 약 3분 늦어짐(패치 적용 T0+3분 23초, 복구 표시 T0+6분 43초, 둘 다 15분 목표 안).
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 증거에 두 시각을 함께 적었다. 감시 루프의 종료 조건은 미리 한 번 실행해 값이 비지 않는지 확인하고, 라벨은 차트 `_helpers.tpl` 선택자에서 가져온다.
+
+### [P4] Gemini 초안 — 리포트 5-7(S4)·5-8(S5)·5-3 Egress 실측 반영 (2026-12-12 13:15 KST)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 019, 244.6초, 도구 23회·거부 0·`--out` 밖 변경 0) 초안 → Claude 증거 대조·수정
+- AI 결과 요약: `docs/REPORT.md` 머리 표·목차·5장 안내문, 5-3의 Egress 실측(T0+31초 pending·+61초 firing, 오탐 없음) 2곳, 새 절 5-7(S4 상황·타임라인·목표 판정·검증·증거 보존·AIOps·설계 결정 S-01/S-03·한계)과 5-8(S5 준비·결정 9·SBOM 역추적 CVE 표·컨테이너/edge 병렬 패치·판정·전후 비교·한계) 추가. 지정 범위 밖 수정 없음.
+- 확인 방법: `git diff -U0`로 범위 확인, 5-7·5-8 시각·건수를 `evidence/S4-egress-rotation.txt`·`evidence/S5-sbom-patch.txt`·timeline과 대조, 인용 근거(`evidence/P0-preflight.txt` 13-3절, 교차 검토 S-03 "DB 인증 불일치 창") 원문 확인, 추가 줄의 IP·사용자 이름 0건
+- 판정: **맞음**(수치 오류 미발견) — 대조 중 Claude 자신의 기록 오류 적발: S5 준비·결정 9 시각을 PROGRESS·ai-log·증거에 "07:30·07:35 KST"로 적었으나, 실제는 세션 중단(07:15~12:45) 뒤 12:50~12:53 KST(파일 수정 시각·커밋 시각으로 확인) → 4개 파일(초안이 옮겨 적은 REPORT 포함) 정정. Git Bash의 `TZ=Asia/Seoul`이 적용되지 않아 UTC로 나오는 점도 확인.
+- 재발 방지: 기록 시각은 추정하지 않고 `date`·커밋 시각으로 찍는다(세션 중단이 있으면 특히).

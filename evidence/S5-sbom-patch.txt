@@ -2,7 +2,7 @@
 # 작성: 2026-12-12 KST · Trivy 0.76.1(aquasec/trivy@sha256:790fd66d…) · Trivy DB UpdatedAt 2026-12-11 19:05:46Z(전·후 스캔 동일 DB)
 # IP는 기록하지 않는다(****). 원본 스캔 JSON은 저장소 밖(PC 캐시 폴더), SBOM 2종만 scenarios/S5-cve/에 커밋.
 # 판정 기준(D-13): SBOM 역추적 ≤ 30초 · 컨테이너 CRITICAL 0(--ignore-unfixed 없이) · edge Server 버전 헤더 비노출 · 총 ≤ 15분
-#   + 결정 9(PROGRESS, 2026-12-12 07:35 KST): edge는 "사용자 영역 CRITICAL 0 + Server 버전 숨김"으로 판정, 커널(linux-*)은 재부팅 대기 잔여 위험으로 기록 → P5 재생성 뒤 재확인
+#   + 결정 9(PROGRESS, 2026-12-12 12:53 KST 무렵): edge는 "사용자 영역 CRITICAL 0 + Server 버전 숨김"으로 판정, 커널(linux-*)은 재부팅 대기 잔여 위험으로 기록 → P5 재생성 뒤 재확인
 
 ## 0. 준비 (커밋 b5bd76a, docs/reviews/P4-S5-gemini-review.md 교차 검토 11건 전부 채택)
 # 패치 베이스 후보(Trivy 0.76.1, 베이스 이미지 단독):
