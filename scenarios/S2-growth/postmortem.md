@@ -100,11 +100,11 @@
 | 항목 | 담당 | 기한 | 완료 확인 방법 |
 |---|---|---|---|
 | P5 `destroy` 직후·재생성 `apply` 전 `terraform.tfvars` `http_allowed_cidrs`에서 임시 워커 `/32` 제거(H-05, 동적 `cloud-init.tftpl` 규칙으로 전환) | {{NAME}} / Claude | P5 | P5 `terraform plan` 출력에서 임시 워커 `/32` 부재 및 `sync-endpoints.sh --mode=workers` 후 `ufw status verbose` 확인 |
-| 공식 클라우드 단가표로 요청 1,000건당 비용 확정 및 개선 후 하한값 한계 명시 | {{NAME}} / Gemini | P6 | `docs/REPORT.md` 7장 FinOps 표 및 산출식 검산 |
+| 공식 클라우드 단가표로 요청 1,000건당 비용 확정 및 개선 후 하한값 한계 명시 | {{NAME}} / Gemini | P6 | `docs/REPORT-detail.md` 7장 FinOps 표 및 산출식 검산 |
 | HPA 실스케일아웃 검증이 필요한 경우 캐시 우회(`?nocache=1`) 또는 고유 쿼리 패턴으로 별도 부하 시나리오 분리 | {{NAME}} | 상용 후속 | 캐시 우회 k6 스크립트 실행 후 `kubectl describe hpa patchstep-api-hpa` `SuccessfulRescale` 이벤트 확인 |
-| P5 재생성 이후 동적 워커 80 규칙이 Conftest `deny_open_cidr` plan JSON 밖임을 리포트 4장 보안 범위에 명시(H-11) | Claude / Gemini | P6 | `docs/REPORT.md` 4장 검산(`grep` 및 정독) |
+| P5 재생성 이후 동적 워커 80 규칙이 Conftest `deny_open_cidr` plan JSON 밖임을 리포트 4장 보안 범위에 명시(H-11) | Claude / Gemini | P6 | `docs/REPORT-detail.md` 4장 검산(`grep` 및 정독) |
 | 부하 시험 중 엣지·Envoy·앱 구간별 지연 분해 지표 수집 및 외부 부하 발생기 분리(H-01 코로케이션 해소) | {{NAME}} | 상용 후속 | Nginx/Envoy 업스트림 응답 시간 로그 수집 설정 및 별도 부하 노드 실행 |
 
 ### 7-1. 이행 상태 (P6 점검, 2026-12-12)
 - 공식 단가 기반 요청 1,000건당 비용 확정: **제외** — 사용자 결정(`docs/PROGRESS.md` 결정 10). 위 값은 추정·하한값 표기 그대로다.
-- 동적 워커 80 규칙의 Conftest 범위 명시(H-11): **반영** — `docs/REPORT.md` 4-6절 검사 범위 한계.
+- 동적 워커 80 규칙의 Conftest 범위 명시(H-11): **반영** — `docs/REPORT-detail.md` 4-6절 검사 범위 한계.

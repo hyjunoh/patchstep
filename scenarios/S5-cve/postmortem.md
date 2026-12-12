@@ -96,9 +96,9 @@
 | P5 재생성 `edge-nginx`의 `cloud-init.tftpl` `apt` 락 타임아웃(`DPkg::Lock::Timeout=120`)·`confold`·`libssl3t64` 동작 확인(S5-02) | Claude | P5 | P5 `terraform apply` 로그에서 `security_patch_enabled=true` `edge_config_apply` 오류 0건 확인 |
 | `THIRD_PARTY.md`의 컨테이너 베이스 이미지 버전을 `python:3.11-slim-trixie`(Debian 13.8·Python 3.11.18)로 갱신(S5-11) | Gemini / Claude | P6 | `THIRD_PARTY.md` diff 및 `grep "trixie" THIRD_PARTY.md` |
 | `app/requirements.txt` 전이 의존성 lock 파일 도입 및 CI 게이트에 수정판 있는 HIGH 차단 기준 추가 검토(S5-04) | {{NAME}} | 상용 후속 | `app/requirements.lock` 커밋 및 `.github/workflows/iac-sec-ci.yml` `--severity CRITICAL,HIGH --ignore-unfixed` 추가 게이트 통과 |
-| 스캐너 "0건" 결과 시 OS/대상 인식 검증(`Family != none`) 유지 및 롤아웃 감시 스크립트 라벨을 차트 `_helpers.tpl` 선택자에서 직접 참조 | Claude | P6 | `scripts/s5-scan.sh` OS 미인식 실패 분기 확인 및 `docs/REPORT.md` 6장 운영 교훈 반영 |
+| 스캐너 "0건" 결과 시 OS/대상 인식 검증(`Family != none`) 유지 및 롤아웃 감시 스크립트 라벨을 차트 `_helpers.tpl` 선택자에서 직접 참조 | Claude | P6 | `scripts/s5-scan.sh` OS 미인식 실패 분기 확인 및 `docs/REPORT-detail.md` 6장 운영 교훈 반영 |
 | `edge` VM 커널 패치 적용을 위한 정기 재부팅 창 또는 Canonical Livepatch 도입 | {{NAME}} | 상용 후속 | 재부팅 창 런북 또는 Livepatch 상태(`canonical-livepatch status`) 확인 |
 
 ### 7-1. 이행 상태 (P6 점검, 2026-12-12)
-- 결정 9 이행(P5 재생성 뒤 `s5-scan.sh edge p5`): **완료, 해소 안 됨** — 새 VM도 템플릿 커널 `6.8.0-71`로 부팅하고 `-155`는 설치만 됐다. `/var/run/reboot-required`가 있고 커널 CRITICAL 957건(`fixed` 465·`affected` 492)이 그대로이며, 사용자 영역은 0/0이다. 사용자 결정으로 잔여 위험을 확정했다(`evidence/P5-full-recreate.txt` 6절, `docs/PROGRESS.md` 결정 9 추가). 개선안(패치된 템플릿, 또는 cloud-init 첫 부팅 `package_upgrade` + `package_reboot_if_required: true`)은 `docs/REPORT.md` 7-2절에 적었다.
+- 결정 9 이행(P5 재생성 뒤 `s5-scan.sh edge p5`): **완료, 해소 안 됨** — 새 VM도 템플릿 커널 `6.8.0-71`로 부팅하고 `-155`는 설치만 됐다. `/var/run/reboot-required`가 있고 커널 CRITICAL 957건(`fixed` 465·`affected` 492)이 그대로이며, 사용자 영역은 0/0이다. 사용자 결정으로 잔여 위험을 확정했다(`evidence/P5-full-recreate.txt` 6절, `docs/PROGRESS.md` 결정 9 추가). 개선안(패치된 템플릿, 또는 cloud-init 첫 부팅 `package_upgrade` + `package_reboot_if_required: true`)은 `docs/REPORT-detail.md` 7-2절에 적었다.
 - 엣지 `apt` 락 대기·`confold`·`libssl3t64`(S5-02): **확인** — P5 `edge_config_apply`가 보안 패키지 229개 설치 뒤 오류 없이 완료됐다(21분 58초, `nginx -t` ok, `evidence/P5-full-recreate.txt` 2절).

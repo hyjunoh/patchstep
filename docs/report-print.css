@@ -1,0 +1,878 @@
+/* Patchstep 최종 보고서 PDF 인쇄 스타일
+ * 변환 파이프라인: markdown-it 14 (html: true) -> mermaid 11.17.2 -> Edge headless --print-to-pdf (A4)
+ */
+
+@page {
+  size: A4;
+  margin: 12mm 10mm 14.5mm 10mm;
+  @bottom-center {
+    content: counter(page) " / " counter(pages);
+    font-family: "Malgun Gothic", "맑은 고딕", sans-serif;
+    font-size: 8pt;
+    color: #64748B;
+  }
+}
+
+@page :first {
+  @bottom-center {
+    content: none;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+body {
+  font-family: "Malgun Gothic", "맑은 고딕", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 9.5pt;
+  line-height: 1.65;
+  color: #1E293B;
+  margin: 0;
+  padding: 0;
+}
+
+/* =========================================================
+ * 1. 1쪽 단독 표지 (미니멀 왼쪽 정렬)
+ * ========================================================= */
+.cover-page {
+  padding: 66mm 8mm 0 8mm;
+  break-after: page;
+  page-break-after: always;
+}
+
+.cover-page + h2 {
+  margin-top: 0;
+}
+
+.cover-label {
+  font-size: 11pt;
+  font-weight: 700;
+  color: #1D4ED8;
+  letter-spacing: -0.01em;
+  margin: 0 0 14px;
+  word-break: keep-all;
+}
+
+.cover-page .cover-title {
+  font-size: 30pt;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #0F172A;
+  letter-spacing: -0.02em;
+  margin: 0 0 12px;
+  padding: 0;
+  border: none;
+  word-break: keep-all;
+}
+
+.cover-subtitle {
+  font-size: 14.5pt;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #475569;
+  margin: 0;
+  word-break: keep-all;
+}
+
+.cover-rule {
+  width: 110px;
+  height: 2.5px;
+  background: #1D4ED8;
+  margin: 32px 0 36px;
+}
+
+.cover-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  font-size: 10pt;
+  line-height: 1.5;
+}
+
+.cover-meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.cover-meta-label {
+  flex: 0 0 116px;
+  font-weight: 600;
+  color: #64748B;
+}
+
+.cover-meta-val {
+  flex: 1;
+  min-width: 0;
+  color: #1E293B;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* =========================================================
+ * 2. 제목 및 본문 타이포그래피
+ * ========================================================= */
+h1 {
+  font-size: 16.5pt;
+  color: #143866;
+  word-break: keep-all;
+  margin: 0 0 10px;
+}
+
+h2 {
+  font-size: 12.6pt;
+  font-weight: 700;
+  color: #143866;
+  border-left: 4px solid #1E4D8C;
+  border-bottom: 1px solid #CBD5E1;
+  background: #F8FAFC;
+  padding: 5px 10px;
+  margin: 18px 0 9px;
+  border-radius: 0 4px 4px 0;
+  word-break: keep-all;
+}
+
+h3 {
+  font-size: 10.5pt;
+  font-weight: 700;
+  color: #1E4D8C;
+  border-left: 3px solid #3B82F6;
+  padding-left: 8px;
+  margin: 14px 0 6px;
+  word-break: keep-all;
+}
+
+h4 {
+  font-size: 9.7pt;
+  font-weight: 700;
+  color: #0F172A;
+  margin: 11px 0 4px;
+  word-break: keep-all;
+}
+
+/* 고아 제목 방지 및 제목 직후 첫 문단 분할 방지 */
+h2,
+h3,
+h4 {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+h2 + p,
+h3 + p,
+h4 + p {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+h4 + p,
+p:has(> strong:only-child) {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+p {
+  margin: 0 0 7px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  orphans: 3;
+  widows: 3;
+}
+
+ul,
+ol {
+  margin: 4px 0 8px;
+  padding-left: 18px;
+}
+
+/* 짧은 목록(5항목 이하)은 마지막 불릿만 다음 쪽으로 넘어가지 않게 유지 */
+ul:not(:has(> li:nth-child(6))),
+ol:not(:has(> li:nth-child(6))) {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+li {
+  margin-bottom: 3px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  orphans: 3;
+  widows: 3;
+}
+
+hr {
+  border: none;
+  border-top: 1px solid #E2E8F0;
+  margin: 14px 0;
+}
+
+strong,
+b {
+  color: #0F172A;
+}
+
+a {
+  color: #1E4D8C;
+  text-decoration: none;
+}
+
+code {
+  font-family: Consolas, "D2Coding", "Courier New", monospace;
+  font-size: 0.88em;
+  background: #F1F5F9;
+  color: #0F172A;
+  padding: 1px 4px;
+  border-radius: 3px;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.compare-card code,
+.timeline-box code,
+.perm-card code,
+.story-box code {
+  background: rgba(15, 23, 42, 0.06);
+}
+
+pre {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 7.8pt;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+pre code {
+  background: none;
+  padding: 0;
+}
+
+/* =========================================================
+ * 3. 표 스타일
+ * ========================================================= */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 100%;
+  margin: 8px 0 9px;
+  font-size: 8.1pt;
+  line-height: 1.45;
+  break-inside: auto;
+}
+
+/* 13행 미만 표는 페이지 중간 분할 방지 (13행 이상 대형 표만 분할 허용) */
+table:not(:has(tbody tr:nth-child(13))) {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+thead {
+  display: table-header-group;
+}
+
+tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+th,
+td {
+  border: 1px solid #CBD5E1;
+  padding: 6px 9px;
+  vertical-align: top;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+td code {
+  overflow-wrap: anywhere;
+}
+
+th {
+  background: #F1F5F9;
+  color: #0F172A;
+  font-weight: 700;
+  text-align: left;
+}
+
+tbody tr:nth-child(even) {
+  background: #FAFCFF;
+}
+
+/* =========================================================
+ * 4. 엔지니어링 인사이트 박스 (blockquote, 앰버 톤)
+ * ========================================================= */
+blockquote {
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  border-left: 4px solid #D97706;
+  border-radius: 6px;
+  margin: 10px 0 12px;
+  padding: 10px 13px;
+  color: #1E293B;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+blockquote p {
+  margin: 0 0 5px;
+  font-size: 9pt;
+  line-height: 1.58;
+}
+
+blockquote p:first-child {
+  margin: 0 0 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid #FDE68A;
+  font-size: 9.3pt;
+  font-weight: 700;
+  color: #92400E;
+}
+
+blockquote p:first-child strong {
+  color: #92400E;
+}
+
+blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* =========================================================
+ * 5. 0장 컴포넌트: 5단계 흐름 카드 + 전 과정 띠 + 이야기 순서
+ * ========================================================= */
+.flow-wrap {
+  margin: 10px 0 12px;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.flow-grid {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+}
+
+.flow-card {
+  flex: 1;
+  min-width: 0;
+  border-radius: 8px;
+  border-width: 1.5px;
+  border-style: solid;
+  padding: 8px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.flow-step {
+  display: inline-block;
+  font-size: 7.4pt;
+  font-weight: 700;
+  color: #FFFFFF;
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin-bottom: 4px;
+  align-self: flex-start;
+}
+
+.flow-title {
+  font-size: 8.6pt;
+  font-weight: 700;
+  color: #0F172A;
+  margin-bottom: 3px;
+}
+
+.flow-desc {
+  font-size: 7.5pt;
+  line-height: 1.4;
+  color: #334155;
+  margin-bottom: 5px;
+  word-break: keep-all;
+}
+
+.flow-chap {
+  font-size: 7.3pt;
+  font-weight: 700;
+  color: #475569;
+  border-top: 1px dashed #CBD5E1;
+  padding-top: 3px;
+}
+
+.flow-arrow {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10pt;
+  font-weight: 700;
+  color: #94A3B8;
+  padding: 0 1px;
+}
+
+.flow-card.step-1 {
+  background: #EFF6FF;
+  border-color: #3B82F6;
+}
+.flow-card.step-1 .flow-step {
+  background: #2563EB;
+}
+
+.flow-card.step-2 {
+  background: #EEF2FF;
+  border-color: #4F46E5;
+}
+.flow-card.step-2 .flow-step {
+  background: #4338CA;
+}
+
+.flow-card.step-3 {
+  background: #FFF7ED;
+  border-color: #F97316;
+}
+.flow-card.step-3 .flow-step {
+  background: #EA580C;
+}
+
+.flow-card.step-4 {
+  background: #F0FDF4;
+  border-color: #16A34A;
+}
+.flow-card.step-4 .flow-step {
+  background: #15803D;
+}
+
+.flow-card.step-5 {
+  background: #FEF2F2;
+  border-color: #DC2626;
+}
+.flow-card.step-5 .flow-step {
+  background: #B91C1C;
+}
+
+.crosscut-band {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 7px;
+  padding: 7px 11px;
+  background: #F1F5F9;
+  border: 1px solid #94A3B8;
+  border-radius: 7px;
+  font-size: 8pt;
+  color: #1E293B;
+}
+
+.crosscut-label {
+  font-weight: 700;
+  color: #143866;
+  margin-right: 4px;
+}
+
+.crosscut-item {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 7.8pt;
+}
+
+.story-box {
+  background: #F8FAFC;
+  border: 1.5px dashed #94A3B8;
+  border-radius: 8px;
+  padding: 9px 13px;
+  margin: 8px 0 12px;
+  font-size: 8.6pt;
+  line-height: 1.55;
+  color: #334155;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.story-title {
+  font-weight: 700;
+  color: #143866;
+  margin-right: 6px;
+}
+
+/* =========================================================
+ * 6. Before -> After 2단 비교 카드 (4장 S2 · S1)
+ * ========================================================= */
+.compare-grid {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  margin: 9px 0 11px;
+  width: 100%;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.compare-card {
+  flex: 1;
+  min-width: 0;
+  border-radius: 8px;
+  border-width: 1.5px;
+  border-style: solid;
+  padding: 10px 12px;
+}
+
+.compare-card.before {
+  background: #FEF2F2;
+  border-color: #FCA5A5;
+}
+
+.compare-card.after {
+  background: #F0FDF4;
+  border-color: #86EFAC;
+}
+
+.compare-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  font-size: 8.8pt;
+  font-weight: 700;
+}
+
+.compare-card.before .compare-head {
+  color: #991B1B;
+}
+
+.compare-card.after .compare-head {
+  color: #166534;
+}
+
+.compare-badge {
+  display: inline-block;
+  font-size: 7.3pt;
+  font-weight: 700;
+  color: #FFFFFF;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.compare-card.before .compare-badge {
+  background: #DC2626;
+}
+
+.compare-card.after .compare-badge {
+  background: #16A34A;
+}
+
+.compare-arrow {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14pt;
+  font-weight: 700;
+  color: #64748B;
+}
+
+.metric-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 8.3pt;
+  line-height: 1.5;
+}
+
+.metric-list li {
+  margin-bottom: 3px;
+}
+
+.metric-list li:last-child {
+  margin-bottom: 0;
+}
+
+/* =========================================================
+ * 7. DB 복구 RPO/RTO 가로 타임라인 (4장 4-4)
+ * ========================================================= */
+.timeline-box {
+  background: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 8px;
+  padding: 12px 14px 11px;
+  margin: 10px 0 12px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.timeline-caption {
+  font-size: 8.4pt;
+  font-weight: 700;
+  color: #143866;
+  margin-bottom: 10px;
+}
+
+.timeline-track {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  position: relative;
+  padding: 0;
+  margin-bottom: 10px;
+}
+
+.timeline-node {
+  flex: 1 1 0;
+  min-width: 0;
+  text-align: center;
+  position: relative;
+  padding: 0 3px;
+}
+
+.timeline-line {
+  flex: 0 0 8%;
+  height: 3px;
+  margin-top: 7px;
+  border-radius: 2px;
+}
+
+.timeline-line.seg-rpo {
+  background: #FCA5A5;
+}
+
+.timeline-line.seg-rto {
+  background: #86EFAC;
+}
+
+.timeline-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  margin: 0 auto 5px;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 0 0 2px currentColor;
+}
+
+.timeline-dot.dot-backup {
+  background: #2563EB;
+  color: #2563EB;
+}
+
+.timeline-dot.dot-t0 {
+  background: #DC2626;
+  color: #DC2626;
+}
+
+.timeline-dot.dot-t1 {
+  background: #16A34A;
+  color: #16A34A;
+}
+
+.timeline-label {
+  font-size: 8.4pt;
+  font-weight: 700;
+  color: #0F172A;
+  word-break: keep-all;
+}
+
+.timeline-sub {
+  font-size: 7.5pt;
+  color: #475569;
+  line-height: 1.4;
+  margin-top: 2px;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.timeline-brackets {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.bracket-card {
+  flex: 1;
+  min-width: 0;
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 8pt;
+  line-height: 1.45;
+  border-top: 3px solid;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+.bracket-card.rpo {
+  background: #FEF2F2;
+  border-top-color: #DC2626;
+  border-left: 1px solid #FCA5A5;
+  border-right: 1px solid #FCA5A5;
+  border-bottom: 1px solid #FCA5A5;
+}
+
+.bracket-card.rto {
+  background: #F0FDF4;
+  border-top-color: #16A34A;
+  border-left: 1px solid #86EFAC;
+  border-right: 1px solid #86EFAC;
+  border-bottom: 1px solid #86EFAC;
+}
+
+.bracket-title {
+  font-weight: 700;
+  font-size: 8.4pt;
+  margin-bottom: 2px;
+}
+
+.bracket-card.rpo .bracket-title {
+  color: #991B1B;
+}
+
+.bracket-card.rto .bracket-title {
+  color: #166534;
+}
+
+/* =========================================================
+ * 8. 허용 vs 차단 2단 권한 카드 (6장 ⑤ 보안 · ⑥ AI 하네스)
+ * ========================================================= */
+.perm-grid {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin: 10px 0 12px;
+  width: 100%;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.perm-card {
+  flex: 1;
+  min-width: 0;
+  border-radius: 8px;
+  border-width: 1.5px;
+  border-style: solid;
+  padding: 10px 12px;
+}
+
+.perm-card.allow {
+  background: #F0FDF4;
+  border-color: #86EFAC;
+}
+
+.perm-card.deny {
+  background: #FEF2F2;
+  border-color: #FCA5A5;
+}
+
+.perm-head {
+  font-size: 8.8pt;
+  font-weight: 700;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+
+.perm-card.allow .perm-head {
+  color: #166534;
+}
+
+.perm-card.deny .perm-head {
+  color: #991B1B;
+}
+
+.perm-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 8.2pt;
+  line-height: 1.5;
+  color: #1E293B;
+}
+
+.perm-list li {
+  margin-bottom: 3px;
+}
+
+.perm-list li:last-child {
+  margin-bottom: 0;
+}
+
+/* =========================================================
+ * 9. Mermaid 다이어그램 (기존 변환기 .rot 회전 규칙 유지)
+ * ========================================================= */
+.mermaid {
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin: 8px 0 10px;
+}
+
+.mermaid svg {
+  max-width: 100%;
+  max-height: 115mm;
+  width: auto;
+  height: auto;
+}
+
+.mermaid.rot {
+  break-before: page;
+  break-after: page;
+  height: 260mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+}
+
+.mermaid.rot svg {
+  max-width: none;
+  max-height: none;
+  transform: rotate(90deg);
+  flex: none;
+}
+
+/* =========================================================
+ * 10. 섹션별 쪽 나눔 및 대형 표 분할 예외
+ * ========================================================= */
+
+/* 부록 A·B: 제목·도입과 표가 쪽 경계에서 분리되지 않도록 새 쪽에서 시작 */
+hr:has(+ #부록-a-평가-항목별-증거-색인) {
+  display: none;
+}
+
+#부록-a-평가-항목별-증거-색인,
+#부록-b-전체-재생성-명령-순서-요약-런북 {
+  break-before: page;
+  page-break-before: always;
+  margin-top: 0;
+}
+
+/* 2-4 SPOF 표(7행)·부록 A 증거 색인 표(8행, 행 높이 큼):
+ * 13행 미만 통째 유지 규칙(0,1,3)의 예외로 행 단위 분할 허용
+ * (thead 머리행 반복 및 tr 행 단위 끊김 방지는 3절 규칙 그대로 유지) */
+h3[id="2-4-전-구성요소-spof-분석"] + p {
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+body h3[id="2-4-전-구성요소-spof-분석"] + p + table,
+#부록-a-평가-항목별-증거-색인 + p + table {
+  break-inside: auto;
+  page-break-inside: auto;
+}

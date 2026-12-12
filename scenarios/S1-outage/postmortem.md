@@ -171,12 +171,12 @@
 | DB 복구 모드 시드 비활성 또는 `restore.sh` 전 `ufw` 3306 차단 및 복원 후 Valkey manifest 키 삭제 반영 | Claude | P5 | `scripts/restore.sh`·`terraform/modules/db-mariadb/templates/cloud-init.tftpl` diff 및 P5 재생성 복원 검증 로그 |
 | 복구 검증 절차와 `aiops/CLAUDE.md`에 `/healthz` `"db":"ok"` 형식과 "최신 버전 = 백업 `.meta` `last_row`" 확인 추가 | Claude | P5 | `aiops/CLAUDE.md` diff 및 `grep '"db":"ok"' aiops/CLAUDE.md` |
 | 엣지 Nginx 로그 기반 사용자 SLI(`STALE` 포함 2xx)와 원천 SLI 알림 명칭 분리 및 `proxy_cache_use_stale` 시간 상한 검토 | {{NAME}} | 상용 후속 | `k8s/observability/slo-rules.yaml` 알림 분리 규칙 및 `promtool test rules` 통과 |
-| 장애 주입·더미 투입 명령의 성공 조건(HTTP 200·`expires_at`·앱 스키마 정규식·PowerShell 한 줄 기준) 사전 검증 체크리스트화 | Claude | P6 | `docs/REPORT.md` 6장 운영 교훈 반영 및 `ai-log.md` 대조 |
+| 장애 주입·더미 투입 명령의 성공 조건(HTTP 200·`expires_at`·앱 스키마 정규식·PowerShell 한 줄 기준) 사전 검증 체크리스트화 | Claude | P6 | `docs/REPORT-detail.md` 6장 운영 교훈 반영 및 `ai-log.md` 대조 |
 | 잔존 SPOF 3종(`control-1`·`edge-nginx`·`db-mariadb`)의 전체 재생성 30분 이내 재현 검증 | {{NAME}} / Claude | P5 | P5 `terraform destroy`→`apply`→`bootstrap-cluster.sh`→`sync-endpoints.sh` 실측 증거(`evidence/`) |
 
 ### 7-1. 이행 상태 (P6 점검, 2026-12-12)
-- 시드 비활성·`restore.sh` 전 3306 차단·복원 후 Valkey 키 삭제: **미이행** — 상용화 개선안으로 이월(`docs/REPORT.md` 7-2절).
+- 시드 비활성·`restore.sh` 전 3306 차단·복원 후 Valkey 키 삭제: **미이행** — 상용화 개선안으로 이월(`docs/REPORT-detail.md` 7-2절).
 - `aiops/CLAUDE.md`의 `"db":"ok"`·`.meta` 확인 추가: **미이행** — 남은 AIOps 진단이 없어 이월.
 - 사용자 SLI 분리: 상용 후속(변경 없음).
-- 성공 조건 사전 검증: `docs/REPORT.md` 6-2·6-5절과 `ai-log.md`에 교훈으로 반영.
-- 전체 재생성 30분 이내: **미충족** — P5 실측 59분 57초(`evidence/P5-full-recreate.txt` 7절), 원인·개선안은 `docs/REPORT.md` 4-8·7-2절.
+- 성공 조건 사전 검증: `docs/REPORT-detail.md` 6-2·6-5절과 `ai-log.md`에 교훈으로 반영.
+- 전체 재생성 30분 이내: **미충족** — P5 실측 59분 57초(`evidence/P5-full-recreate.txt` 7절), 원인·개선안은 `docs/REPORT-detail.md` 4-8·7-2절.

@@ -98,4 +98,4 @@
 | P5 `bootstrap-cluster.sh` 및 재생성 절차에 `sync-endpoints.sh --mode=workers --with-db-egress` 명시(S-02 DB 단절 방지) | Claude | P5 | `scripts/bootstrap-cluster.sh` diff 및 P5 재생성 후 `kubectl -n patchstep get netpol` 2종·`/healthz` 200 확인 |
 | `patchstep-egress-allow`·`egress-db`의 `podSelector`를 `patchstep-api`로 세분화하고 Valkey `6379` 전용 Ingress 정책 추가(S-06) | {{NAME}} / Claude | 상용 후속 | `k8s/patchstep/templates/networkpolicy-*.yaml` `helm template` + 비인가 파드에서 Valkey 6379 접속 차단 시험 |
 | 엣지 아웃바운드 `80/443`의 목적지 미제한(S-07)을 FQDN 이그레스 프록시/방화벽으로 대체하고, 장수명 침해 세션은 파드 강제 삭제·롤링과 병행(S-05) | {{NAME}} | 상용 후속 | 이그레스 프록시 허용 도메인 목록(Ubuntu 보안 미러) 외 443 차단 시험 및 런북 명시 |
-| 사고 대응 스크립트(`s4-preserve.sh` 등) 사전 실대상 드라이런 의무화 및 실제 침해 재현 시 시험 라벨·주석 제거 | Claude / Gemini | P6 | `docs/REPORT.md` 6장 회고 반영 및 `scripts/s4-preserve.sh` `shellcheck` 0건 |
+| 사고 대응 스크립트(`s4-preserve.sh` 등) 사전 실대상 드라이런 의무화 및 실제 침해 재현 시 시험 라벨·주석 제거 | Claude / Gemini | P6 | `docs/REPORT-detail.md` 6장 회고 반영 및 `scripts/s4-preserve.sh` `shellcheck` 0건 |
