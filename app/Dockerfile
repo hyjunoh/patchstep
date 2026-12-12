@@ -1,5 +1,6 @@
-# S5 취약점 패치 시나리오용 의도적 구버전 베이스 이미지
-ARG BASE_IMAGE=python:3.11.4-slim-bullseye
+# S5 패치: 구버전 python:3.11.4-slim-bullseye(CRITICAL 13, 'no fix' 포함) → Debian 13 trixie 기반으로 고정(다이제스트)
+#   bookworm 후보는 CRITICAL 2건(affected·will_not_fix)이 남아 제외 — evidence/S5-sbom-patch.txt 0절
+ARG BASE_IMAGE=python:3.11-slim-trixie@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 # 1단계: 의존성 패키지 빌드
 FROM ${BASE_IMAGE} AS builder

@@ -173,7 +173,7 @@ variable "egress_lockdown" {
 variable "security_patch_enabled" {
   description = "edge-nginx 보안 패치 업그레이드 및 server_tokens off 적용 여부 (S5에서 true 전환)"
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "db_app_password" {

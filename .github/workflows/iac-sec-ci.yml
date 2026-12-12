@@ -181,26 +181,18 @@ jobs:
         run: echo "SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: 이미지 빌드 및 tar 저장
+        id: build
         run: |
           set -euo pipefail
           docker build -t "${IMAGE_REPO}:${SHORT_SHA}" app
           mkdir -p scan out
           docker save -o scan/image.tar "${IMAGE_REPO}:${SHORT_SHA}"
 
-      # S5 전에는 기준 이미지의 Critical을 의도적으로 남긴다 — S5에서 --exit-code 1 --severity CRITICAL로 바꾼다
-      - name: Trivy 이미지 취약점 스캔(보고)
+      # S5부터 순서: ① 보고서·SBOM 생성(차단 없음) → ② 시크릿 차단 → ③ CRITICAL 차단(image·SBOM) → 아티팩트 → 수동 푸시
+      #   게이트에 걸린 이미지도 trivy-image.json·sbom.cdx.json을 아티팩트로 남긴다(Gemini 018 S5-06)
+      - name: Trivy 취약점 보고서·CycloneDX SBOM 생성
         run: |
           set -euo pipefail
-          docker run --rm \
-            -v trivy-cache:/root/.cache \
-            -v "$PWD/scan:/scan:ro" \
-            "$TRIVY_IMAGE" image \
-            --skip-version-check \
-            --input /scan/image.tar \
-            --scanners vuln \
-            --severity HIGH,CRITICAL \
-            --exit-code 0 \
-            --format table
           docker run --rm \
             -v trivy-cache:/root/.cache \
             -v "$PWD/scan:/scan:ro" \
@@ -213,6 +205,17 @@ jobs:
             --exit-code 0 \
             --format json \
             --output /out/trivy-image.json
+          docker run --rm \
+            -v trivy-cache:/root/.cache \
+            -v "$PWD/scan:/scan:ro" \
+            -v "$PWD/out:/out" \
+            "$TRIVY_IMAGE" image \
+            --skip-version-check \
+            --input /scan/image.tar \
+            --format cyclonedx \
+            --output /out/sbom.cdx.json
+          # SBOM 아티팩트 강제: CycloneDX 형식·구성요소 1개 이상이 아니면 실패
+          jq -e '.bomFormat == "CycloneDX" and (.components | length) > 0' out/sbom.cdx.json > /dev/null
 
       - name: Trivy 이미지 시크릿 스캔(차단)
         run: |
@@ -225,28 +228,32 @@ jobs:
             --scanners secret \
             --exit-code 1
 
-      - name: CycloneDX SBOM 생성 및 역추적 확인
+      # S5 CRITICAL 게이트: 이미지 직접 스캔과 SBOM 역추적 재스캔 둘 다 CRITICAL 0건이어야 통과(--ignore-unfixed 미사용)
+      - name: Trivy CRITICAL 차단(이미지·SBOM)
         run: |
           set -euo pipefail
           docker run --rm \
             -v trivy-cache:/root/.cache \
             -v "$PWD/scan:/scan:ro" \
-            -v "$PWD/out:/out" \
             "$TRIVY_IMAGE" image \
             --skip-version-check \
             --input /scan/image.tar \
-            --format cyclonedx \
-            --output /out/sbom.cdx.json
+            --scanners vuln \
+            --severity CRITICAL \
+            --exit-code 1 \
+            --format table
           docker run --rm \
             -v trivy-cache:/root/.cache \
-            -v "$PWD/out:/out" \
+            -v "$PWD/out:/out:ro" \
             "$TRIVY_IMAGE" sbom \
             --skip-version-check \
             --severity CRITICAL \
-            --exit-code 0 \
+            --exit-code 1 \
             /out/sbom.cdx.json
 
       - name: 스캔 보고서·SBOM 아티팩트 업로드
+        # CRITICAL·시크릿 게이트 실패 때도 보고서·SBOM을 남긴다(빌드 실패 때는 out/이 없으므로 건너뜀)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: patchstep-api-${{ env.SHORT_SHA }}-scan
