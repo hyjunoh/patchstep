@@ -320,3 +320,17 @@
 - 확인 방법: 1차 실행 오류 메시지(`Cannot create symlink`), 재실행 결과(41개·8초·잔존 유출 검사 PASS), `evidence/s4-preserved/` 파일 목록 대조
 - 판정: **틀림**(실행 환경 결함 1·범위 결함 1, 비밀 유출 없음 — 마스킹 사본은 열지 않고 삭제, 원본·해시는 저장소 밖에 보존) — 1차 실패로 증거 보존 약 40초 지연(1차 차단은 목표 안).
 - 무엇을 어떻게 고쳤는가 & 재발 방지: 심볼릭 링크 오류만 경고로 넘기고 나머지 tar 오류는 실패로 유지, 마스킹 사본 단계에서 `*.env`·`*.env.*` 건너뜀(shellcheck 0). 정적 검사만으로는 Windows 파일 시스템 차이를 못 잡으므로, 사고용 스크립트는 사고 전에 실제 대상으로 한 번 시험한다.
+
+### [P4] Gemini 교차 검토 018 — S5 준비물(Claude 단독)·런북 (2026-12-12 07:20 KST)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 018, 410.0초, 도구 40회·거부 0·`--out` 밖 변경 0) 검토 → Claude 확인·수정
+- AI 결과 요약: `scripts/s5-scan.sh`·`app/Dockerfile`(trixie 다이제스트)·CI image job·`security_patch_enabled` true·15분 런북 검토 11건(상 5·중 5·하 1). 주요: S5-01 Trivy 캐시 볼륨 이름(`trivy-cache`)이 로컬 공식 볼륨(`patchstep-trivy-cache`)과 다름, S5-02 엣지 apt 락 경합·conffile·sudo 제한으로 dpkg 복구 불가(기존 VM은 `ignore_changes`라 템플릿 수정 미반영), S5-03 process substitution 마스킹·ssh stderr IP 미마스킹·grep 0건 `set -e` 중단, S5-04 로컬·CI 이미지 이원화, S5-05 trixie 실제 빌드 사전 미확인, S5-06 CRITICAL 게이트 실패 시 SBOM·시크릿 스캔 생략, S5-07~09 스크립트 세부·역추적 시간 정의·SBOM 커밋 혼입, S5-10 승인 왕복·`mark.sh 완화` 누락·롤백은 `git revert`, S5-11 `server_tokens off`는 `Server: nginx`(헤더 자체는 유지).
+- 확인 방법: `docker volume ls`(두 볼륨 존재, PROGRESS 환경 메모 대조), `terraform/modules/edge-nginx/main.tf`(apply 스크립트는 P1 VM에 구워짐·staging은 설정 4개만), CI YAML 파싱, shellcheck, 사전 시험 실행
+- 판정: **맞음**(11건 전부 채택) — Claude 수정: 캐시 볼륨 변수화·`db` 모드, ssh/curl 오류 임시 파일 동기 마스킹, Image Id 기록·trap 정리, 역추적 운영/보수 두 기준, SBOM 검증 뒤 이동, CI 순서(보고서·SBOM → 시크릿 → CRITICAL) + `steps.build.outcome` 조건, 엣지 apt `Lock::Timeout=120`·confold·`libssl3t64`(P5 새 VM부터). S5-04는 로컬 빌드·푸시 대신 **CI 수동 실행 푸시(게이트 통과 이미지만)**로 바꿔 스캔·배포 이미지를 일치시킴.
+- 놓친 것: Trivy의 Ubuntu 판별에 `/etc/lsb-release`가 필요하다는 점(아래 항목)은 검토·Claude 모두 놓쳤고 사전 시험에서 드러났다.
+
+### [P4] Claude 스크립트 결함 — `s5-scan.sh edge` 거짓 0건(OS 미인식) (2026-12-12 07:30 KST)
+- 사용 모델: Claude(`scripts/s5-scan.sh` 작성) / 적발: Claude 사전 시험(결과 JSON `Metadata.OS.Family = none`, `Results` 빈 배열)
+- AI 결과 요약: 엣지에서 `/etc/os-release`·`/var/lib/dpkg/status`만 복사해 `trivy rootfs`를 돌렸더니 "CRITICAL=0 HIGH=0"이 나왔다. Trivy의 Ubuntu OS 분석기는 `/etc/lsb-release`를 읽으므로 OS를 인식하지 못해 패키지를 하나도 검사하지 않은 거짓 0건이었다.
+- 확인 방법: 결과 JSON의 OS 메타데이터·Results 개수 확인 → `/etc/lsb-release` 추가 복사 뒤 재시험(OS ubuntu 24.04 인식, CRITICAL 957·HIGH 14,867 — 전부 커널)
+- 판정: **틀림**(사고 전 사전 시험에서 적발, 증거 오염 없음) — 이 상태로 S5를 돌렸다면 "VM Critical 0"을 잘못 증명할 뻔했다.
+- 무엇을 어떻게 고쳤는가 & 재발 방지: `/etc/lsb-release` 복사 추가, OS 미인식(`Family` none/빈 값)이면 실패 처리. 스캐너 결과 "0건"은 대상 인식 여부(OS·패키지 수)와 함께 확인한다. S4 재발 방지("사고용 스크립트는 사고 전에 실제 대상으로 한 번 시험")가 효과를 냈다.

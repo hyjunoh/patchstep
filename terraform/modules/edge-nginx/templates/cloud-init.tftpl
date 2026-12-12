@@ -301,8 +301,11 @@ write_files:
 
       # f) SECURITY_PATCH=true 시 보안 패키지 업그레이드
       if [[ "$SECURITY_PATCH" == "true" ]]; then
-        apt-get update -qq
-        DEBIAN_FRONTEND=noninteractive apt-get -y --only-upgrade install nginx nginx-common openssl
+        # 부팅 직후 apt-daily와의 락 경합 대기·설정 파일 기존값 유지·libssl3t64 명시(Gemini 018 S5-02, P5 새 VM부터 반영 — 기존 VM은 ignore_changes)
+        apt-get -o DPkg::Lock::Timeout=120 update -qq
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 \
+          -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+          -y --only-upgrade install nginx nginx-common openssl libssl3t64
         if command -v unattended-upgrade >/dev/null 2>&1; then
           unattended-upgrade -v
         fi
