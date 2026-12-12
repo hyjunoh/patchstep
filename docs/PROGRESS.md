@@ -57,6 +57,7 @@
   - [x] 제출용 보고서 서사형 리라이팅(2026-12-12 저녁): Gemini 시범 025(0·1장·5-2) → 사용자 톤 승인 → 확장 026(2~7장·부록) → Claude 보존 대조·정정 6건 → `docs/REPORT.md` 74.9KB·`docs/REPORT.pdf` 16쪽(콜아웃 4개, 제목·수치 MD=PDF) → 사용자 육안 검수 10건 마감 조판(Gemini 027, 인쇄 스타일 `docs/report-print.css` 분리) → 15쪽·쪽 번호 → 과제 흐름 목차 재편·실습 W14 톤·디자인 개편(Gemini 028) → 23쪽 → 제출 마감(단독 표지·근거 안내 부록 A 일원화·조판, Gemini 029·030) → 23쪽(표지 1 + 본문 22) → 엔지니어링 인사이트 박스 4개 삭제(사용자 결정, 본문 중복), 커밋은 사용자 `git diff` 확인 후
 - [ ] P7 최종 push·zip·검수 (D-18)
   - [x] README 최종본(Gemini 031)·제출용 보고서 커밋 41fc60d, 제출본 스테이징(계획·하네스 문서 제외, 사용자 결정)·시험 zip 검증·루브릭 29항목 대조 → `evidence/P7-submission-check.txt`
+  - [x] 화면 캡처 4장 보강(2026-12-13, 사용자 결정·촬영, 제출 직전 현재 상태): Argo CD Synced/Healthy·Grafana SLO(경량 트래픽 사용자 승인)·CI 이력 #19~#27·엣지 `/healthz` 200 → 계정 마스킹 → `evidence/P7-cap-*.png`, 부록 A 행·부록 C 신설 → `docs/REPORT.pdf` 25쪽, 제출본 200개
   - [ ] 최종 push·CI 확인 → 사용자 스크립트로 학번·이름 채운 zip 생성(Claude는 값을 보지 않음) → LMS 업로드
 
 ## P0 진행 상세

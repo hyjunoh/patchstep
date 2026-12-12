@@ -792,6 +792,7 @@ S2 실측에서 미캐시 시 API CPU(`0.999 core`)가 먼저 포화됐고 이�
 | ⑥ AI 활용·하네스·오류 사례 | 6-2 | `evidence/P6-ai-harness.txt`, `ai-log.md`, `scenarios/*/ai-diagnosis-1.md`, `scenarios/{S1-outage,S4-security}/ai-diagnosis-1.md`, `scenarios/S1-outage/ai-diagnosis-1.md`, `scenarios/S4-security/ai-diagnosis-1.md` |
 | ⑦ 창의·비용·확장·상용화 | 6-3 | `evidence/P6-finops-scale.txt` |
 | ⑧ 시나리오 4종·포스트모템 | 5장 (5-1~5-2), 4장 | `evidence/P5-postmortems-check.txt`, `evidence/S4-egress-rotation.txt`, `evidence/S5-sbom-patch.txt`, `scenarios/*/timeline.csv`, `scenarios/{S1-outage,S2-growth,S4-security,S5-cve}/{timeline.csv,postmortem.md}`, `scenarios/S1-outage/timeline.csv`, `scenarios/S2-growth/timeline.csv`, `scenarios/S4-security/timeline.csv`, `scenarios/S5-cve/timeline.csv`, `scenarios/S5-cve/postmortem.md`, `scenarios/S5-cve/sbom-before.cdx.json`, `scenarios/S5-cve/sbom-after.cdx.json` |
+| 현재 상태 화면 캡처 (제출 직전) | 부록 C | `evidence/P7-cap-argocd-synced.png`, `evidence/P7-cap-grafana-slo.png`, `evidence/P7-cap-ci-pass.png`, `evidence/P7-cap-edge-healthz.png` |
 
 ## 부록 B. 전체 재생성 명령 순서 (요약 런북)
 
@@ -808,3 +809,16 @@ S2 실측에서 미캐시 시 API CPU(`0.999 core`)가 먼저 포화됐고 이�
 | 6 | `ssh-keygen -R <edge> <db>` → `scripts/sync-endpoints.sh --mode=workers --with-db-egress` | 15초 | 같은 사설 IP 재할당 시 옛 호스트 키 충돌 방지 |
 | 7 | `scripts/restore.sh ~/dr-backup/<최신.sql.gz>` → `.meta` **MATCH** | 1초 | 행 수·`data_sha256`·최신 `patch_version` 일치 검증 |
 | 8 | 앱 `SHOW GRANTS`·틀린 비밀번호 `1045`, 엣지 `/healthz`·`/manifest` `200`(`MISS→HIT`), Argo CD admin 변경·삭제 | — | `s5-scan.sh edge`로 `Server: nginx`·사용자 영역 0/0 확인 |
+
+
+## 부록 C. 화면 캡처 (제출 직전 현재 상태)
+
+아래 4장은 제출 직전(2026-12-13 00시 전후, KST)에 찍은 **현재 상태** 화면이다. S1·S2·S4·S5 실측 당시의 화면이 아니며, 당시 수치의 근거는 본문과 부록 A의 텍스트 증거다. 계정명·이메일은 가렸고, IP는 화면에 나오지 않는다.
+
+<figure class="cap cap-argocd"><img src="../evidence/P7-cap-argocd-synced.png" alt="Argo CD patchstep-app Synced·Healthy"><figcaption><b>C-1. Argo CD</b> — <code>patchstep-app</code>이 <code>Synced to main (9fefefd)</code> · <code>Healthy</code>이고, 리소스 9종(Service 3 · Deployment 2 · HPA · ServiceMonitor · NetworkPolicy · PDB)이 모두 정상이다. Auto sync가 켜져 있다.</figcaption></figure>
+
+<figure class="cap cap-grafana"><img src="../evidence/P7-cap-grafana-slo.png" alt="Grafana Patchstep SLO 대시보드"><figcaption><b>C-2. Grafana "Patchstep SLO (P3)"</b> — 엣지 경유 <code>GET /api/v1/manifest</code>를 1초 간격으로 약 5분 보내는 경량 트래픽 중의 화면(Last 5 minutes)이다. 가용성 SLI 5분·1시간 <b>100.000%</b>, 번레이트 <b>0.00</b>, 5xx 0%, p95(5분) 50 ms 미만(기준선 250 ms), Valkey L2 히트율 40%대, 노드 exporter 2대 UP. 백엔드 요청률이 약 0.06 req/s인 것은 엣지 <code>proxy_cache_valid 200 15s</code>가 나머지 요청을 흡수했기 때문이다(1/15 ≈ 0.067).</figcaption></figure>
+
+<figure class="cap cap-ci"><img src="../evidence/P7-cap-ci-pass.png" alt="GitHub Actions iac-sec-ci 실행 이력"><figcaption><b>C-3. GitHub Actions <code>iac-sec-ci</code></b> — S4·S5 대응 기간(2026-12-11~12)의 실행 #19~#27이다. 9건 중 8건이 성공했다. #24(<code>5658d0b</code> push 실행)는 같은 커밋의 수동 실행 #23(이미지 push, 성공)과 동시에 시작돼 <code>concurrency: cancel-in-progress</code>로 <b>취소</b>된 것이며 실패가 아니다.</figcaption></figure>
+
+<figure class="cap cap-healthz"><img src="../evidence/P7-cap-edge-healthz.png" alt="엣지 경유 /healthz HTTP 200"><figcaption><b>C-4. 엣지 경유 <code>/healthz</code></b> — <code>2026-12-13T00:01:24+09:00</code>에 <code>{"status":"ok","db":"ok","valkey":"ok"}</code>, <b>HTTP 200</b>, 0.18 s. 엣지 IP는 <code>terraform output</code>을 변수로만 읽어 화면에 나오지 않는다.</figcaption></figure>

@@ -4,6 +4,7 @@
 ## 1. 보고서 (M-10)
 - docs/REPORT.md = docs/REPORT.pdf 내용 동일: 제목 47(+표지 h1)·단위 수치·증거 경로 36·표지 문구 누락 0, Mermaid 4개 오류 0 (evidence/P6-ai-harness.txt 9~11절)
 - PDF 23쪽 = 표지 1 + 본문 22 → 안내문 "본문 10~30쪽" 충족, 표지 쪽 번호 없음, 2~23쪽 "n / 23"
+- (6절 보강 후) PDF 25쪽 = 표지 1 + 본문 22 + 부록 C 화면 캡처 2쪽, 2~25쪽 "n / 25"
 
 ## 2. README·공개 저장소 (W-04)
 - README.md: 공개 저장소 https://github.com/hyjunoh/patchstep, 이미지 hyjunoh/patchstep-api:5658d0b, 구성도, 핵심 실측 요약표(미충족 1행 포함), 재현 7단계 (Gemini 031 작성 → Claude 대조, ai-log)
@@ -33,9 +34,20 @@
 - [x] A7.2·A7.3: evidence/P6-finops-scale.txt, docs/REPORT.md → OK (보고서 6-3절(⑦ 창의·상용화 — 비용·확장))
 - [x] A8.1·A8.2·A8.3·A8.4: evidence/S1-node-failover.txt, evidence/S1-db-rpo-rto.txt, evidence/S2-load-cache.txt, evidence/S4-egress-rotation.txt, evidence/S5-sbom-patch.txt, evidence/P5-postmortems-check.txt, scenarios/S1-outage/timeline.csv, scenarios/S1-outage/postmortem.md, scenarios/S2-growth/timeline.csv, scenarios/S2-growth/postmortem.md, scenarios/S4-security/timeline.csv, scenarios/S4-security/postmortem.md, scenarios/S5-cve/timeline.csv, scenarios/S5-cve/postmortem.md → OK
 루브릭 ID 합계: 29
-- ai-log.md: 59항목, 이 중 판정이 틀림·부분·대체로 맞음인 실제 오류 기록 45항목 (A6 "실제 오류 2건+" 충족)
+- ai-log.md: 59항목, 이 중 판정이 틀림·부분·대체로 맞음인 실제 오류 기록 45항목 (A6 "실제 오류 2건+" 충족) → 6절 보강 후 60항목·46항목
 
 ## 5. 남은 사람 작업
 - 최종 push 승인 → CI 결과 확인(GitHub Actions)
 - 사용자 실행 스크립트(저장소 밖): 제출본 사본의 보고서 표지 {{STUDENT_ID}}·{{NAME}} 채움 → PDF 재생성 → `학번_이름_최종과제.zip` 생성·제외 목록 재검사 (값은 Claude·저장소·로그에 남지 않음)
 - 2026-12-14 12:00 전 LMS 업로드, 제출 뒤 Solid Cloud 자원 유지/정리(terraform destroy) 결정
+
+## 6. 화면 캡처 보강 (2026-12-13 00:00~00:15 KST)
+- 이유: 안내문 "넣을 것 … 캡처"·"캡처에서 IP, 키, 계정 정보는 … 가려 주세요" → 기존 evidence/의 이미지 3장(P0 2·P5 1) 외에 운영 화면 캡처가 없음 → 사용자 결정으로 4장 보강
+- 촬영: 사용자(port-forward·브라우저·PowerShell). 모두 제출 직전 "현재 상태"이며 S1·S2·S4·S5 실측 당시 화면이 아님(부록 C 머리말에 명시)
+  - evidence/P7-cap-argocd-synced.png: patchstep-app Synced to main (9fefefd)·Healthy, 리소스 9종 정상
+  - evidence/P7-cap-grafana-slo.png: Patchstep SLO (P3), 엣지 경유 GET /api/v1/manifest 1초 간격 약 5분 경량 트래픽(사용자 승인) 중 Last 5 minutes — SLI 5분·1시간 100.000%, 번레이트 0.00, 5xx 0%, 백엔드 요청률 약 0.06 req/s(엣지 proxy_cache_valid 200 15s 흡수, 1/15 ≈ 0.067)
+  - evidence/P7-cap-ci-pass.png: iac-sec-ci 실행 #19~#27 — gh run list 대조: 8건 success, #24(5658d0b, push)는 cancelled(같은 커밋 workflow_dispatch #23과 동시 시작, concurrency cancel-in-progress), #23 success
+  - evidence/P7-cap-edge-healthz.png: 2026-12-13T00:01:24+09:00 엣지 경유 /healthz {"status":"ok","db":"ok","valkey":"ok"} HTTP 200 0.18 s (엣지 IP는 terraform output 변수로만 사용, 화면 미출력)
+- 마스킹(Claude, System.Drawing 사각형 채움): Argo CD Author 2줄(계정·noreply 이메일), CI 9줄의 "by 계정명" → 마스킹 후 이미지 육안 확인. Grafana·healthz는 IP·계정 없음(원본 그대로)
+- 보고서: 부록 A 표에 "현재 상태 화면 캡처" 행 추가, 부록 C(C-1~C-4, 2쪽) 신설, report-print.css 11절(부록 C 쪽 나눔·그림 폭) 추가, PDF 변환기에 <base href>(md 폴더 기준 상대 경로) 추가
+- 제출본: 파일 196 → 200(캡처 4장), 사용자 스크립트 기대값 zip 항목 200·PDF 25쪽으로 갱신

@@ -876,3 +876,43 @@ body h3[id="2-4-전-구성요소-spof-분석"] + p + table,
   break-inside: auto;
   page-break-inside: auto;
 }
+
+/* =========================================================
+ * 11. 부록 C 화면 캡처 (2쪽: C-1·C-2 / C-3·C-4)
+ * ========================================================= */
+#부록-c-화면-캡처-제출-직전-현재-상태 {
+  break-before: page;
+  page-break-before: always;
+  margin-top: 0;
+}
+
+figure.cap {
+  margin: 0 0 5mm;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  text-align: center;
+}
+
+figure.cap img {
+  display: block;
+  margin: 0 auto;
+  max-width: 100%;
+  border: 1px solid #CBD5E1;
+  border-radius: 4px;
+}
+
+figure.cap-argocd img { width: 128mm; }
+figure.cap-grafana img { width: 168mm; }
+figure.cap-ci img { width: 100mm; }
+figure.cap-healthz img { width: 85mm; }
+
+figure.cap-ci { break-before: page; page-break-before: always; }
+
+figure.cap figcaption {
+  margin-top: 1.8mm;
+  font-size: 8.5pt;
+  line-height: 1.5;
+  color: #475569;
+  text-align: left;
+  word-break: keep-all;
+}
