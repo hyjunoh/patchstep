@@ -3,7 +3,7 @@ image:
   repository: hyjunoh/patchstep-api
   # 커밋 SHA 태그만 쓴다(latest 금지, 템플릿에서 required 검증).
   # P3부터 Argo CD(patchstep-app)가 이 값으로 배포한다 — 태그 변경은 이 줄을 커밋·push해 반영한다(S5 패치 포함).
-  tag: "4f45b04"
+  tag: "5658d0b"
   pullPolicy: IfNotPresent
 
 # Argo CD patchstep-app은 patchstep-api의 /spec/replicas를 ignoreDifferences로 비교·동기화에서 뺀다(HPA 전환 시
