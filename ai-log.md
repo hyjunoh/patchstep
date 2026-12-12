@@ -382,3 +382,17 @@
 - AI 결과 요약: 1차 61초(preflight·labels·gateway 통과, Secret 없음 rc=3 의도대로 정지) → 사용자 Secret 생성 → 2차 253초 rc=0(observability 139초·argocd 64초·rbac·verify), Argo CD patchstep-app Synced/Healthy 35초.
 - 확인 방법: 단계별 UTC·소요 출력, `kubectl get nodes/pods`, Argo CD Application 상태, 뒤이은 엣지 경유 200
 - 판정: **맞음**(수정 없이 실행 성공, 멱등 재실행 확인)
+
+### [P6] Gemini 초안 — 리포트 4-4·4-8·5-8 갱신, 6장·7장 본문 (2026-12-12 14:52 KST)
+- 사용 모델: Gemini(`gemini-4-neon-high`, 실행기 호출 022, 386.4초, 도구 42회·거부 0·`--out` 밖 변경 0) 초안 → Claude 수치 대조·정정
+- AI 결과 요약: 머리 상태·목차, 4-4 bootstrap 실행 결과, 4-8 P5 실측 표(59분 57초·목표 미충족 원인 4개·기능 판정·개선 후보), 5-8 커널 잔여 확정, 6-1 시나리오 종합 표·6-2 공통 교훈·6-3 하네스·6-4 AI 통계·6-5 AI 오류 7건, 7장 제목 변경(FinOps 제외)·7-1 제약 돌파·7-2 남은 위험 표·7-3 회고·7-4 수업 매핑. 최종 메시지에 근거 불일치 6건(5-4 FinOps 문구·포스트모템 P5 전 문구·THIRD_PARTY 초안 상태 등)을 스스로 보고.
+- 확인 방법: 추가 151줄의 숫자·단위 토큰 253개를 증거·시나리오·ai-log·리뷰·직전 REPORT와 문자열 대조(251 일치, 2개 집계값 51·59는 직접 셈), 커밋 해시 12개 `git cat-file`, 하네스·RBAC 주장은 실제 파일(`.claude/settings.json`)과 대조
+- 판정: **대체로 맞음** — 틀린 것 2건: 6-3에서 `.claude/settings.json`에 없는 `evidence/raw/` deny를 있다고 씀, 6-2 "5단계 승인 묶음"(근거 없음). `[미확인]`으로 둔 7-4 주차명은 수업 실습 폴더 이름으로 Claude가 채움.
+- 재발 방지: 하네스·권한 서술은 설정 파일 원문 대조를 필수로 한다(기존 수치 대조 스크립트는 숫자만 잡아 이 유형을 못 잡음 — 정독으로 적발).
+
+### [P6] Claude 질의 오류 — `kubectl auth can-i`의 서브리소스 문법 (2026-12-12 14:55 KST)
+- 사용 모델: Claude(D-16 RBAC 점검 명령) / 적발: Claude 자체 대조(sre-operator 축출 'no' ↔ Role 원문 `pods/eviction create`)
+- AI 결과 요약: `kubectl auth can-i create pods/eviction`처럼 물어 sre-operator의 축출 권한이 'no'로 나왔다. 서브리소스는 `--subresource=eviction`으로 물어야 하며, 다시 물으니 yes였다(권한은 처음부터 정상).
+- 확인 방법: `kubectl get role patchstep-remediate -o jsonpath='{.rules}'` → `--subresource` 재질의
+- 판정: **틀림**(점검 명령 오류, 권한·서비스 영향 없음) — 잘못된 질의 줄은 증거에 남기고 주석으로 표시
+- 재발 방지: 권한 점검에서 예상과 다른 결과는 Role 원문과 먼저 대조한 뒤 결론을 낸다.

@@ -6,7 +6,7 @@
 | 작성자 | `{{STUDENT_ID}}` `{{NAME}}` |
 | 공개 저장소 | `{{GITHUB_REPO_URL}}` |
 | 컨테이너 이미지 | `{{DH_USER}}/patchstep-api:<COMMIT_SHA>` |
-| 작성 상태 | **P4 완료분 — 1~3장 설계, 4장 4-1~4-8 Terraform 구현·P1 배포 실측 및 4-9~4-11(CI·Argo CD·접근 제어·AIOps 하네스), 5장 5-1~5-8(서비스 경로·관측 기반, S1-1 워커 급정지 전후 실측, 관측·SLO·알림 기반, S2 부하·이중 캐시, S1-3·S1-4 파드 페일오버·Nginx stale 전후, S1 MariaDB VM 소실 RPO/RTO·AIOps 진단, S4 비정상 외부 송신·증거 보존·1차 차단·로테이션, S5 SBOM 역추적·베이스 이미지 교체·CI 게이트·edge 보안 패치)** (1~3장의 성능·가용성·복구 수치는 설계 목표치이며, 나머지 실측값은 P5 수행 후 5~7장에 반영 예정) |
+| 작성 상태 | **최종본(P6) — 1~7장 본문·부록 A·B 완료, `docs/REPORT.pdf`와 같은 내용**(1~3장은 설계 목표치, 4~7장은 P1~P5 실측·증거 기반이며, FinOps 비용 분석은 사용자 결정으로 제외(`docs/PROGRESS.md` 결정 10)) |
 
 ---
 
@@ -52,7 +52,18 @@
   - [5-7. S4 보안 사고 — 비정상 외부 송신 탐지·증거 보존·1차 차단·시크릿 로테이션 (D-12)](#5-7-s4-보안-사고--비정상-외부-송신-탐지증거-보존1차-차단시크릿-로테이션-d-12)
   - [5-8. S5 긴급 취약점 — SBOM 역추적·베이스 이미지 교체·CI 게이트·edge 보안 패치 (D-13)](#5-8-s5-긴급-취약점--sbom-역추적베이스-이미지-교체ci-게이트edge-보안-패치-d-13)
 - [6. 시나리오 4종(S1·S2·S4·S5)·AI 활용](#6-시나리오-4종s1s2s4s5ai-활용)
-- [7. 비용·상용화·회고](#7-비용상용화회고)
+  - [6-1. 시나리오 4종 종합 비교](#6-1-시나리오-4종-종합-비교)
+  - [6-2. 공통 대응 절차에서 얻은 교훈](#6-2-공통-대응-절차에서-얻은-교훈)
+  - [6-3. AI 활용 하네스와 역할 분담](#6-3-ai-활용-하네스와-역할-분담)
+  - [6-4. AI 사용 통계와 검증 결과](#6-4-ai-사용-통계와-검증-결과)
+  - [6-5. 실제 적발된 AI 오류 사례](#6-5-실제-적발된-ai-오류-사례)
+- [7. 상용화·회고](#7-상용화회고)
+  - [7-1. Solid Cloud 제약과 돌파 (차별성)](#7-1-solid-cloud-제약과-돌파-차별성)
+  - [7-2. 상용화 전 남은 위험과 개선안](#7-2-상용화-전-남은-위험과-개선안)
+  - [7-3. 회고](#7-3-회고)
+  - [7-4. 학습 정리 (1~15주차 수업 요소 매핑)](#7-4-학습-정리-115주차-수업-요소-매핑)
+- [부록 A. 평가 항목별 증거 색인](#부록-a-평가-항목별-증거-색인)
+- [부록 B. 전체 재생성 런북 (P5 실측 반영)](#부록-b-전체-재생성-런북-p5-실측-반영)
 
 ---
 
@@ -606,7 +617,7 @@ terraform/
 |---|---|---|---|
 | **CKS 노드 IP 조회 및 동적 엔드포인트·방화벽 반영** | `cloudstack_kubernetes_cluster`가 노드 VM IP를 출력하지 않으며 Shared Network DHCP로 IP가 할당됨 | `scripts/sync-endpoints.sh`(`--mode=workers` / `--mode=s1-pin <PIN_NODE_IP>` / `--with-db-egress` / `--dry-run`). 5단계 일괄 동기화: ① `edge-nginx` upstream·`/etc/patchstep/cks-node-ips.list`·`ufw` 9100/tcp, ② `db-mariadb` `ufw` 3306·9100/tcp, ③ `patchstep` ns `Endpoints/mariadb`, ④ `NetworkPolicy/patchstep-egress-db`, ⑤ `monitoring` ns Prometheus 9100 타깃. 대상 네임스페이스가 없으면 해당 단계를 안전하게 건너뜀 | `evidence/P1-iac-gates.txt` 2-11절(`--dry-run` rc=0, 실실행 **7초** rc=0, 1·2단계 반영·3~5단계 건너뜀) |
 | **CKS `kubeconfig` 출력** | `cloudstack_kubernetes_cluster` 리소스가 `kubeconfig`를 출력하지 않음 | 컨트롤 노드의 `/etc/kubernetes/admin.conf`를 사용자가 `scp`로 저장소 밖 `~/.kube/patchstep.config`에 직접 복사(AI 에이전트는 열지 않음) | `evidence/P1-iac-gates.txt` 2-10절(`kubectl get nodes -o wide` 컨트롤 1·워커 1 `Ready`) |
-| **클러스터 내부 애드온·워크로드** | `kubeconfig` 미출력으로 `helm`·`kubernetes` provider를 동일 상태에 묶으면 클러스터 생성 시 순환 의존 발생(`W12-theory p21`) | 인프라 층은 Terraform, 클러스터 내부는 Helm 3 + Argo CD 선언적 GitOps와 `scripts/bootstrap-cluster.sh`로 분리(P2·P3에서 작성 예정) | `docs/PLAN.md` 7절, 본문 2-1·3-2절 |
+| **클러스터 내부 애드온·워크로드** | `kubeconfig` 미출력으로 `helm`·`kubernetes` provider를 동일 상태에 묶으면 클러스터 생성 시 순환 의존 발생(`W12-theory p21`) | 인프라 층은 Terraform, 클러스터 내부는 Helm 3 + Argo CD 선언적 GitOps와 `scripts/bootstrap-cluster.sh`(8단계, P5 재생성에서 1차 61초·2차 253초 실행)로 분리 | `docs/PLAN.md` 7절, 본문 2-1·3-2절, `evidence/P5-full-recreate.txt` 4절 |
 | **VM 내부 설정** (Nginx·`ufw`·패키지) | `cloudstack_instance`는 생성 시 `user_data`만 지원하고 운영 중 내부 설정 갱신·검증 API가 없음 | 4-3의 `module.edge_nginx.terraform_data.edge_config_apply` + root 검증 래퍼(`/usr/local/sbin/patchstep-edge-apply`) | `evidence/P0-preflight.txt` 13-4절(4.3초/8.6초 적용·원복) |
 | **`ufw` 도메인 단위 egress 제한** | 호스트 `ufw`는 IP·포트 기반 필터만 지원하며 도메인 단위 동적 아웃바운드 제한 불가 | `apt` 보안 패치용 `80·443/tcp` 아웃바운드는 목적지 전체(`any`) 허용; 잔존 위험은 S4 포스트모템에 기록 예정 | `terraform/modules/edge-nginx/main.tf` 14~24줄, `evidence/P1-iac-gates.txt` 2-10절 |
 
@@ -661,6 +672,7 @@ conftest test "$HOME/.cache/patchstep-plan/plan-clean.json" -p terraform/policie
 
 - `conftest verify -p terraform/policies`: Rego 단위 시험 **11/11 통과**(`rc=0`, `evidence/P1-iac-gates.txt` 1절).
 - 합성 fixture 시험: 정상 `sample-pass.json` **9/9 통과**(`rc=0`), 위반 4종(`sample-fail-open-cidr.json`·`sample-fail-quota.json`·`sample-fail-offering.json`·`sample-fail-hygiene.json`) **4/4 차단**(`rc=1`).
+- **검사 범위 한계(교차 검토 H-11)**: Conftest는 plan JSON만 본다. `sync-endpoints.sh`가 실행 시점에 엣지 `ufw`에 넣는 CKS 노드 `/32` 규칙(80·9100/tcp)은 plan에 나타나지 않으므로 `deny_open_cidr` 대상이 아니며, 대신 `cks-node-ips.list` 형식 검증(한 줄에 `control|worker` + IPv4 하나만 허용, 규칙은 노드별 `/32`)으로 통제한다. `control`·`worker`만 구분해 `worker-2`에도 80/tcp가 열린다.
 - 실제 `terraform plan` 정제 사본 3회: ① P1 초기 6 add plan(`evidence/P1-iac-gates.txt` 2-6절), ② `-replace` 재생성 plan(2-10절), ③ `edge-nginx` 단일 경로 시험 plan(`evidence/P0-preflight.txt` 13-4절) — **3회 모두 9/9 통과**(`rc=0`).
 
 ---
@@ -699,16 +711,25 @@ P1 초기 배포에서는 1차 `apply` 도중 VPN 서버의 SNAT 동작으로 `e
 
 ### 4-8. 전체 재생성 재현 시험 (P5)
 
-P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`worker_size = 2`, `cache_enabled = true`, `stale_enabled = true`, `egress_lockdown = true`, `security_patch_enabled = true`)로 전체 인프라를 완전히 삭제한 뒤 처음부터 다시 구축해 재현성과 복구 소요 시간을 실측할 예정이다. 목표는 전체 절차 합계 **30분 이내**다.
+근거: `evidence/P5-full-recreate.txt` 0~8절, `evidence/P5-console-zero-masked.png`, `docs/PROGRESS.md` 결정 9 추가.
 
-| 순서 | 단계 | 수행 절차 (예정) | 통과 기준 | 목표 / 실측 |
+P5 단계(`2026-12-12 04:35:41.8Z ~ 05:35:39Z`, 최종 코드 HEAD `4a5b525`·이미지 `5658d0b`)에서 `worker_size = 2`와 `cache_enabled`·`stale_enabled`·`egress_lockdown`·`security_patch_enabled` 모두 `true`(upstream `1/5s`)인 상태로 전체 인프라를 삭제한 뒤 처음부터 재구축했다. 사전 준비로 사용자가 `terraform.tfvars`의 `db_app_password`를 S4 로테이션 값으로 동기화하고 임시 워커 `/32` 2개를 제거(H-05)했으며, `04:35:18Z` `scripts/backup.sh`로 최신 백업(`rows=5`, S4 더미 `9.9.3` 포함, `sha256=OK`)을 확보했다.
+
+| 순서 | 구간 | 시각 (UTC) | 소요 | 실측 결과 |
 |---|---|---|---|---|
-| 1 | 전체 삭제 | 사람 승인 후 `terraform destroy` 실행 | Solid Cloud 콘솔 자원 사용량 **`0 Used`** 확인 | P5에서 측정 |
-| 2 | 인프라 재생성 | `terraform plan` → 정제 사본 Conftest(9/9) → 사람 승인 `terraform apply` | CKS(컨트롤 1 + 워커 2)·`edge-nginx`·`db-mariadb` 생성 및 `edge_config_apply` 완료 | P5에서 측정 |
-| 3 | 클러스터 부트스트랩 | `~/.kube/patchstep.config` 복사 → `scripts/bootstrap-cluster.sh` 실행 | Envoy Gateway·`kube-prometheus-stack`·Argo CD·`metrics-server` 기동 | P5에서 측정 |
-| 4 | 엔드포인트·방화벽 동기화 | `scripts/sync-endpoints.sh --mode=workers --with-db-egress` 실행 | `edge-nginx` upstream(워커 2대)·DB `ufw`·`Endpoints/mariadb`·`NetworkPolicy/patchstep-egress-db`·Prometheus 9100 타깃 반영 | P5에서 측정 |
-| 5 | GitOps 복구 | Argo CD `Application/patchstep-app` 자동 동기화(및 DB 백업 복원 확인) | `patchstep` 네임스페이스 워크로드 `Ready` 및 Synced/Healthy | P5에서 측정 |
-| 6 | 서비스 복구 확인 | `GET /healthz` 및 `GET /api/v1/manifest` HTTP `200` 복구 시각 측정 | 두 엔드포인트 모두 HTTP `200` 정상 응답 확인 | **목표 총 30분 이내** / P5에서 측정 |
+| 1 | 시작 → 전체 `destroy` 완료 | `04:35:41.8Z → 04:37:49.4Z` | **2분 8초** (`destroy` 명령 **2분 1초**) | `plan -destroy` 6건 → `6 destroyed`(edge 15s·db 15s·cks 2m0s) |
+| 2 | 콘솔 `0 Used` 확인 · `plan` · Conftest | `→ 04:40:40Z` (`plan`) | **약 3분** (사람 확인 포함) | 콘솔 Instances `0` · CPU `0/8` · Memory `0/16 GiB` · CKS `0`(`evidence/P5-console-zero-masked.png`), `plan` `6 to add` · Conftest **9/9 통과** |
+| 3 | `apply` 1차 (edge 설정 · CKS 실패) | `→ 약 05:03Z` | **약 22분** | keypair 0s·db VM 21s·`db_firewall_policy` 0s·edge VM 36s·`edge_config_apply` **21분 58초**(보안 패키지 **229개** 설치, `nginx -t`·`ufw`·`/nginx-health` 정상). CKS는 control VM **`errorcode: 530` 실패**(쿼터 원인 아님: CPU 2/8·메모리 4/16) |
+| 4 | 콘솔 Error VM 정리 · 재시도 `plan` | `→ 05:05:24Z` | **약 2분** (사람) | 콘솔 Error 잔재 삭제 → `plan` `1 to add`(CKS만) · Conftest **9/9 통과** |
+| 5 | CKS 재시도 `apply` | `05:05:33.9Z → 05:09:50.0Z` | **4분 16초** | `1 added`, `kubectl get nodes` control 1 + worker 2 모두 `Ready`(`v1.32.5`) |
+| 6 | `kubeconfig` 확보 | `→ 05:23:12Z` | **약 13분** (사람) | control 노드 `/etc/kubernetes/admin.conf`(root 0600) `sudo install` → `scp` → 원격 사본 삭제(초기 `~/.kube/config` 오안내로 왕복 2회) |
+| 7 | `bootstrap-cluster.sh` 1차 · Secret 생성 · 2차 | `05:23:12Z → 05:30:26Z` | **7분 14초** | 1차 **61초**(preflight·labels·Envoy Gateway `v1.8.6` 통과, Secret 없음 `rc=3` 의도 정지) → 사용자 Secret 2종 생성 → 2차 **253초** `rc=0`(관측 139초·Argo CD 64초[`core-ops` 메모리 46% < 85% → 전체 모드]·RBAC·검증), Argo CD `patchstep-app` **`+35초` Synced/Healthy** 자동 복구 |
+| 8 | 승인 대기 · `sync-endpoints` · `restore` · 검증 | `05:30:26Z → 05:35:39Z` | **5분 13초** | `sync-endpoints.sh --mode=workers --with-db-egress` 1차 `known_hosts` 옛 키 충돌 `rc=1` → `ssh-keygen -R` → 2차 **15초** `rc=0`(5단계); `restore.sh` **1초** **MATCH**(`rows=5/5`); `05:35:39Z` 검증 통과 |
+| **합계** | **시작 → 엣지 경유 200·데이터 확인** | `04:35:41.8Z → 05:35:39Z` | **59분 57초** | **목표 ≤ 30분 미충족** (기계 작업만 추정 약 38분 = 사람 대기·확인 약 22분 제외 `[추정]`) |
+
+- **① 시간 목표 미충족(59분 57초 / 목표 ≤ 30분)과 구간별 원인**: 기능 복구는 완료됐으나 총 소요가 30분 목표를 초과했다. 주원인은 4곳이다 — ① 새 `edge-nginx` VM(Ubuntu 24.04.3, 1 vCPU)의 `SECURITY_PATCH` 블록이 밀린 보안 패키지 **229개**를 `unattended-upgrade`로 설치하는 데 **21분 58초** 소요(S5 최신 VM의 26.4초와 대조), ② CKS control VM 배포 **`errorcode: 530`** 1회 실패 및 콘솔 정리·재시도(정리·재시도 `plan` 약 2분 + CKS 재시도 `apply` 4분 16초), ③ `kubeconfig` 경로 오안내로 인한 사람 왕복(**약 13분**), ④ 같은 사설 IP 재할당에 따른 `sync-endpoints.sh` `known_hosts` 옛 키 충돌 1회 실패(16초 지연).
+- **② 기능 판정 (`evidence/P5-full-recreate.txt` 4~6절)**: 전 기능 항목은 모두 통과했다 — ① `restore.sh` `.meta` 대조 **MATCH**(`rows=5/5`, `data_sha256=4d4dca9b6d20`, `MAX(patch_version)='9.9.3'`), ② 파드 내부 `pymysql` `SHOW GRANTS` 최소 권한(`GRANT USAGE ON *.*`, `GRANT SELECT, INSERT, UPDATE, DELETE ON patchstep.* TO 'patchstep_app'@'10.0.%'`), ③ 틀린 비밀번호 접속 **`1045 Access denied`**(Secret=DB 일치·오입력 거부), ④ 엣지 경유 `/healthz` `200`(`Server: nginx`, `{"status":"ok","db":"ok","valkey":"ok"}`) 및 `/api/v1/manifest` `200` **`MISS → HIT`**(`latest_version: "9.9.3"`), ⑤ Argo CD `patchstep-app` **35초** 만에 `Synced/Healthy`(API 2파드·Valkey·`patchstep-egress-allow` 자동 복구, 비 Running 파드 0).
+- **③ 개선 후보 및 엣지 커널 잔여 (`evidence/P5-full-recreate.txt` 6·8절, `docs/PROGRESS.md` 결정 9 추가)**: 재생성 시간 단축 후보는 ① 패치된 템플릿 사용 또는 `cloud-init` 첫 부팅 `package_upgrade` + `package_reboot_if_required: true`, ② 엣지 보안 패치를 서비스 경로 복구 뒤로 분리, ③ `/etc/kubernetes/admin.conf` 3단계 `kubeconfig` 런북 고정, ④ `sync-endpoints.sh`에 `ssh-keygen -R` 추가, ⑤ CKS `530` 1회 재시도 런북화다. 한편 결정 9 재확인(`s5-scan.sh edge p5`)에서 새 VM도 템플릿 커널 `6.8.0-71-generic`으로 부팅되고 `unattended-upgrade`가 `-155`를 설치만 해 `/var/run/reboot-required`와 커널 CRITICAL **957건**(`fixed` 465·`affected` 492, 사용자 영역 `0/0`)이 그대로임이 확인되어 잔여 위험으로 확정했다(세부 개선안은 7-2절).
 
 ---
 
@@ -898,7 +919,7 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 | HPA 복제본 (`min 2 / max 4`) | 2~4 | 2 (HPA 없음) | 2 (확장 없음) | 2 (확장 없음) | 한계 |
 
 - **판정 및 요청 1,000건당 비용(추정·하한값)**: 피크 480 RPS·p95 < 250 ms·실패율 < 0.5%·이중 캐시 히트율 ≥ 92% **목표 4개를 모두 충족**했다(개선 후 480 RPS는 시험 상한이지 포화점이 아니므로 처리 용량은 "480 RPS 이상"으로 표기). 비용 산출식 `월 비용 / (지속 처리량 RPS × 730 h × 3,600 s / 1,000)`에 계획 시점 추정 월 비용(상시 8/16 구성 약 `$160.94/월`, **추정**)을 대입하면 개선 전 `435.7 RPS`(월 약 11.45억 건)는 **`$0.0001406 / 1,000건`(추정)**, 개선 후 `480.0 RPS`(시험 상한, 월 약 12.61억 건)는 **`$0.0001276 / 1,000건 이하`(추정)**로 동일 인프라에서 처리량 최소 `+10.2%`, 1,000건당 비용 최소 **`-9.2%`(하한값)** 감소했다(포화점 미측정이라 실제 절감은 더 큼).
-- **한계**: ① **HPA 미확장** — L1이 피크의 99.89~99.90%를 흡수해 앱 도달 부하가 초당 약 0.5건(API CPU `4~6%/50%`)에 그쳐 `SuccessfulRescale`이 없었다(H-03 예상 일치; HPA 임계 인위 조정 없음). 설정·지표 수집 정상(`TARGETS <unknown>` 해소)까지만 증명하고 확장은 미실측으로 둔다. ② **k6 코로케이션 경합** — k6가 `worker-1`에서 API 1·Envoy 1·Valkey·관측 스택·Argo CD와 같은 노드를 쓴다(H-01). 다만 k6 CPU는 개선 전 최대 278m(limit `1000m`의 28%)·개선 후 최대 295m, `worker-1` 메모리는 65~70%(가드 85% 미만)로 발생기 포화는 없었다. ③ **비용 단가 잠정성** — 공식 클라우드 단가 기반 FinOps 확정은 P6(7장)에서 수행한다.
+- **한계**: ① **HPA 미확장** — L1이 피크의 99.89~99.90%를 흡수해 앱 도달 부하가 초당 약 0.5건(API CPU `4~6%/50%`)에 그쳐 `SuccessfulRescale`이 없었다(H-03 예상 일치; HPA 임계 인위 조정 없음). 설정·지표 수집 정상(`TARGETS <unknown>` 해소)까지만 증명하고 확장은 미실측으로 둔다. ② **k6 코로케이션 경합** — k6가 `worker-1`에서 API 1·Envoy 1·Valkey·관측 스택·Argo CD와 같은 노드를 쓴다(H-01). 다만 k6 CPU는 개선 전 최대 278m(limit `1000m`의 28%)·개선 후 최대 295m, `worker-1` 메모리는 65~70%(가드 85% 미만)로 발생기 포화는 없었다. ③ **비용 단가 잠정성** — 공식 클라우드 단가 기반 FinOps 확정은 사용자 결정으로 범위에서 제외했다(`docs/PROGRESS.md` 결정 10, 7장 머리말) — 위 비용은 계획 추정 단가 기반 추정·하한값으로만 읽는다.
 
 **AI 활용**: Gemini 호출 013이 `tests/k6-s2.js`·`tests/k6-job.yaml`·`scripts/s2-run-k6.sh`·`mark.sh` 라벨 초안을 작성했고, Claude가 `--no-usage-report`·성공 응답만 피크 p95·이미지 digest 고정·`Request Failed` 경고 요약 함수를 보완했다(`ai-log.md` [P4]). Claude의 `cloud-init.tftpl`·`VALKEY_BYPASS`·k6 수정분은 Gemini 교차 검토(호출 014, `docs/reviews/P4-gemini-review.md`, 채택 8·부분 4·기각 0)를 거쳐 k6 CPU limit `1000m`·코로케이션 주석(H-01), 이중 캐시 히트율 식(H-03), 컨테이너 `startedAt` 피크 창(H-04), `cache_enabled` `.tf` default 커밋(H-06), `after` 2회 안정화 반복(H-07)을 적용 전 반영했다.
 
@@ -1060,19 +1081,174 @@ P5 단계에서는 P4 시나리오까지 모두 반영한 최종 제출 코드(`
 | CI `image` 잡 | 보고만 (`--exit-code 0`) | CRITICAL 차단·SBOM 형식 강제·게이트 통과분만 푸시 |
 | edge `Server` 헤더 | `nginx/1.24.0 (Ubuntu)` | **`nginx`** (버전·OS 숨김, 헤더 자체는 유지) |
 | edge 사용자 영역 CRITICAL / HIGH | 0 / 0 | **0** / 0 |
-| edge 커널 CRITICAL (결정 9, 잔여) | 957 (`fixed` 465·`affected` 492) | 957 (재부팅 전 — 변화 없음, P5 재확인) |
+| edge 커널 CRITICAL (결정 9, 잔여) | 957 (`fixed` 465·`affected` 492) | 957 (P5 재확인: 새 VM도 `6.8.0-71` 부팅·`reboot-required`·957 그대로 → 잔여 위험 확정) |
 | edge 패키지 | `nginx 7.21`·`openssl 3.18` | 동일(이미 최신) + `gcc-14-base`·`libgcc-s1`·`libstdc++6` 3개 |
 | API `/healthz` · `/api/v1/manifest?nocache=1` | `200` | `200` `{"db":"ok","valkey":"ok"}` · `200` |
 | Argo CD | `b5bd76a` `Synced/Healthy` | `1608972` `Synced/Healthy` |
 
-- **한계 (`evidence/S5-sbom-patch.txt` 7절)**: ① **edge 커널 CRITICAL 957 잔존** — 수정판 있음 465는 가동 중인 옛 커널(`6.8.0-71`) 패키지, 없음 492. 새 커널(`6.8.0-155`)은 설치만 됐고 미적용("패치 설치 ≠ 적용")이며 최소 sudoers로 재부팅·`autoremove`가 불가해 결정 9로 P5 재생성 뒤 재스캔한다(상용은 정기 재부팅 창·Livepatch). edge 사용자 영역은 자동 보안 업그레이드로 S5 전에 이미 0/0(`92 not upgraded`는 보안 origin 밖 일반 업데이트)이어서 S5 edge 조치의 실효는 `Server` 버전 숨김과 Terraform 단일 경로·egress 잠금 상태 `apt` 실증이다. ② **컨테이너 HIGH 58 잔존**(수정판 있음 11) — 게이트는 CRITICAL만 차단(상용은 수정판 있는 HIGH 차단 검토). 전·후 로컬 스캔은 동일 DB(`12-11 19:05Z`), CI 러너는 최신 DB에서 같은 이미지 CRITICAL 0을 통과했다. ③ **롤아웃 중 가용성 미측정** — `curl` 루프 없이 `maxUnavailable: 0`·`PDB minAvailable: 1` 롤링과 이후 `/healthz`·`manifest` 200만 확인했다. ④ **전이 의존성 미고정** — `app/requirements.txt`는 직접 의존성만 고정해 재빌드 재현성에는 lock 파일이 필요하다(S5-04). ⑤ **`server_tokens off` 범위** — `Server: nginx`로 버전·OS만 숨길 뿐 `Server` 헤더 자체를 제거하지는 않는다(S5-11).
+- **한계 (`evidence/S5-sbom-patch.txt` 7절)**: ① **edge 커널 CRITICAL 957 잔존** — 수정판 있음 465는 가동 중인 옛 커널(`6.8.0-71`) 패키지, 없음 492. 새 커널(`6.8.0-155`)은 설치만 됐고 미적용("패치 설치 ≠ 적용")이며 최소 sudoers로 재부팅·`autoremove`가 불가해 결정 9로 P5 재생성 뒤 재확인한 결과 새 VM도 템플릿 커널(`6.8.0-71`)로 부팅되고 `reboot-required`·957이 그대로여서 잔여 위험으로 확정했다(`evidence/P5-full-recreate.txt` 6절·`docs/PROGRESS.md` 결정 9 추가; 개선안은 7-2절, 상용은 정기 재부팅 창·Livepatch). edge 사용자 영역은 자동 보안 업그레이드로 S5 전에 이미 0/0(`92 not upgraded`는 보안 origin 밖 일반 업데이트)이어서 S5 edge 조치의 실효는 `Server` 버전 숨김과 Terraform 단일 경로·egress 잠금 상태 `apt` 실증이다. ② **컨테이너 HIGH 58 잔존**(수정판 있음 11) — 게이트는 CRITICAL만 차단(상용은 수정판 있는 HIGH 차단 검토). 전·후 로컬 스캔은 동일 DB(`12-11 19:05Z`), CI 러너는 최신 DB에서 같은 이미지 CRITICAL 0을 통과했다. ③ **롤아웃 중 가용성 미측정** — `curl` 루프 없이 `maxUnavailable: 0`·`PDB minAvailable: 1` 롤링과 이후 `/healthz`·`manifest` 200만 확인했다. ④ **전이 의존성 미고정** — `app/requirements.txt`는 직접 의존성만 고정해 재빌드 재현성에는 lock 파일이 필요하다(S5-04). ⑤ **`server_tokens off` 범위** — `Server: nginx`로 버전·OS만 숨길 뿐 `Server` 헤더 자체를 제거하지는 않는다(S5-11).
 
 **AI 활용**: S5 준비물(`scripts/s5-scan.sh`·`app/Dockerfile`·CI 게이트·`security_patch_enabled`·런북)은 Claude가 작성했고, Gemini 교차 검토(호출 018, `docs/reviews/P4-S5-gemini-review.md`)의 지적 **11건 전부 채택**해 캐시 볼륨 통일·동기 마스킹·역추적 두 기준 분리·CI 보고서/SBOM 선생성·CI 단일 빌드/수동 푸시 전환·P5용 `apt` 락 대기를 적용 전 반영했다. 반면 Claude의 실수 2건(`s5-scan.sh edge`의 `/etc/lsb-release` 누락으로 인한 거짓 0건 적발·수정, 롤아웃 감시 루프 라벨 선택자 불일치로 `복구` 표시 약 3분 지연)이 사전 시험과 실행 중에 드러나 수정·기록했다(`ai-log.md` [P4]).
 
 ## 6. 시나리오 4종(S1·S2·S4·S5)·AI 활용
 
-(P4·P5에서 작성 예정)
+### 6-1. 시나리오 4종 종합 비교
 
-## 7. 비용·상용화·회고
+4개 시나리오(S1은 하위 사건 3행으로 분리)의 실측 수치·판정·설계 변경을 5장·증거·포스트모템 원문에서 종합했다. 모든 시나리오의 핵심 수치 목표는 달성했으며, 한계(S2 HPA 미실측, S5 엣지 커널 957 잔여)와 별도 수행한 P5 전체 재생성의 시간 목표 미달(**59분 57초** / 목표 ≤ 30분, 4-8절)은 함께 명시한다.
 
-(P5·P6에서 작성 예정)
+| 시나리오 | 상황 | 측정 가능한 목표 | 실측 결과 | 판정 | 핵심 설계 변경 (diff 대상 파일) | 포스트모템 |
+|---|---|---|---|---|---|---|
+| **S1-1 워커 급정지** | 콘솔 워커 VM Stop/Start(`worker_size` 1→2 전후, `control-1:30080` 고정·캐시/stale OFF) | 완화 ≤ 90초 | 전 246.5초(213/213 실패, Start 필요) → 후 **46.2초**(18/27 실패, 정지 중 `NodeNotReady` 자동 우회, **−81%**) | **달성** | `terraform/variables.tf`(`worker_size` 1→2 in-place), `k8s/patchstep/templates/deployment-api.yaml`·`k8s/gateway/envoyproxy.yaml`(`matchLabelKeys`·`nodeTaintsPolicy`) | `scenarios/S1-outage/postmortem.md` |
+| **S1-3·S1-4 파드·`stale`** | S1-3 API 파드 삭제(`?nocache=1`); S1-4 3분 백엔드 503 장애 창(`stale`·`upstream` 전후) | 페일오버 < 30초; 3분 창 실패 감소(`STALE`) | S1-3 대체 Ready **7.8초**(비-200 0/115); S1-4 전 실패 158/169(93.5%, 중단 190.5초) → 후 **0/171**(`STALE` 161·`HIT` 10, 중단 **0초**) | **달성** *(1차 404 무효 재시도)* | `terraform/variables.tf`(`stale_enabled` true·`upstream_max_fails` 1·`upstream_fail_timeout` `"5s"`, 커밋 `16625be`) | `scenarios/S1-outage/postmortem.md` |
+| **S1-DB MariaDB 소실** | `terraform destroy -target=module.db_mariadb`(`expunge=true`), 15→5분 PC 백업·AIOps 1회·복원 | RPO ≤ 5분, RTO ≤ 10분, 해시 100% 일치 | 알림 firing `+75초`, AI 28초(적중), 5분 주기 RPO **27.7초**(최악 5분; 15분 주기 5분 29.7초·최악 15분), RTO **6분 53초**(보수적 T1), 복원 **MATCH**(`rows=4/4`), `?nocache=1` 중단 306.5초 | **달성** *(복원 전 시드 3행 노출 발견)* | `scripts/backup.sh`(15→5분 주기)·`scripts/restore.sh`(`.meta` 해시·행 수 대조)·`scripts/sync-endpoints.sh` | `scenarios/S1-outage/postmortem.md` |
+| **S2 트래픽 성장** | k6 단계 부하(`0→480 RPS`, 피크 3분, 120 VU) 캐시·Valkey·HPA 전후(후 2회 반복) | 480 RPS, p95 < 250 ms, 에러율 < 0.5%, 이중 캐시 히트율 ≥ 92% | 전 435.7 RPS(`dropped` 7,981)·p95 348.0 ms·API CPU `0.999 core` 포화(DB `13.2%`) → 후 1·2회차 **480.0 RPS**(`dropped` 0)·p95 **1.9 ms**·실패 **0.000%**·히트율 **99.97%/99.96%**·DB 조회/1,000건 `1,000→0.27` | **달성** *(HPA 확장 미실측 한계)* | `terraform/variables.tf`(`cache_enabled` true), `k8s/patchstep/values.yaml`(`VALKEY_BYPASS` `"false"`·`hpa.enabled` true, 커밋 `01c5a3f`) | `scenarios/S2-growth/postmortem.md` |
+| **S4 보안 사고** | 파드(2 MiB/s·더미 키 이름 노출)+엣지(1 KiB/s)→`mock-sink` 송신, 보존∥AI 진단→1차 차단→로테이션 | 탐지 ≤ 2분, 차단 전 보존, 1차 차단 ≤ 3분, 2차 ≤ 5분, 총 ≤ 10분, 수신 0건 | 탐지 **61초**, 보존 8초(1차 실패 포함 87초), AI 30초, 1차 차단 **2분 7초**, 2차 3분 7초(Argo CD 22초), 총 **5분 14초**, 차단 후 수신 **0건**(전 파드 157·엣지 187), 옛 토큰 401·새 토큰 201·옛 DB `Access denied` | **달성** *(ufw 80/443·`podSelector` 한계)* | `k8s/patchstep/templates/networkpolicy-egress.yaml`·`k8s/patchstep/values.yaml`(`egress.enabled` true·`podAnnotations`), `terraform/variables.tf`(`egress_lockdown` true, 커밋 `4e1d26c`), `scripts/s4-rotate-db-password.sh` | `scenarios/S4-security/postmortem.md` |
+| **S5 긴급 취약점** | `bullseye` CRITICAL 13건(수정 없음 5건) 공지 가정, SBOM 역추적→베이스 교체·CI 게이트∥엣지 패치 | 역추적 ≤ 30초, 컨테이너 CRITICAL 0, 엣지 사용자 영역 0·`Server` 숨김(결정 9), 총 ≤ 15분 | 역추적 **운영 0.8초·보수 4.1초**, 컨테이너 CRITICAL **13→0**(HIGH 206→58), 엣지 `Server: nginx`·사용자 영역 **0/0**(apply 26.4초), Argo CD 롤아웃 **3분 23초**(복구 표시 6분 43초) | **달성** *(결정 9: 엣지 커널 957 잔여 확정)* | `app/Dockerfile`(`python:3.11-slim-trixie` 다이제스트), `.github/workflows/iac-sec-ci.yml`(CRITICAL 차단·SBOM 강제·CI 수동 푸시), `terraform/variables.tf`(`security_patch_enabled` true, 커밋 `5658d0b`), `k8s/patchstep/values.yaml`(태그 `5658d0b`, 커밋 `1608972`) | `scenarios/S5-cve/postmortem.md` |
+
+### 6-2. 공통 대응 절차에서 얻은 교훈
+
+1. **분 단위 UTC 타임라인 (`scripts/mark.sh`)**: 모든 시나리오의 사건 시각을 단일 UTC CSV(`scenarios/*/timeline.csv`, 총 **40행**: S1 23·S2 6·S4 7·S5 4)로 고정해 포스트모템 4편 자동 대조에서 타임라인 누락 0건·시각 오기 0건을 확인했다(`evidence/P5-postmortems-check.txt`). S1-4 1차 404 무효 시도와 S1-DB 시드 1차 응답도 `[무효]`·정정 행으로 남겨 보수적 RTO(`6분 53초`) 산정의 객관적 근거가 됐다(`scenarios/S1-outage/timeline.csv`).
+2. **사람 승인 게이트 (`docs/PROGRESS.md` 결정 6)**: `.claude/settings.json` `ask` 규칙과 실행 전 글 승인을 통해 `terraform plan`·`git diff`·Conftest(9/9) 확인 없이 인프라·배포·장애 주입을 수행하지 않았고, 실제 비밀 입력과 로테이션은 사람이 별도 터미널에서 실행해 AI·저장소 유출을 원천 차단했다(`evidence/S4-egress-rotation.txt` 4절). S5에서는 교차 검토 S5-10에 따라 사전 합의한 승인 묶음으로 안전성을 유지하면서도 전체 패치 롤아웃을 3분 23초에 마쳐 승인 왕복 지연을 통제했다(`docs/reviews/P4-S5-gemini-review.md` S5-10, `evidence/S5-sbom-patch.txt` 6절).
+3. **GitOps 커밋 기반 배포·롤백**: 워크로드 설정과 이미지 태그 변경을 `k8s/patchstep/values.yaml` 커밋으로만 반영하고 직접 `helm upgrade`를 금지해 감사 이력을 일원화했으며, P3 시연에서 `git revert` 1회로 110초 만에 원복을 실증했다(`evidence/P3-cicd-argocd.txt` 5절). S4·S5에서는 `refresh=normal` 어노테이션을 병행해 Pull GitOps 구조를 유지하면서도 push→롤아웃 시간을 각각 **22초**·**43초**로 단축했다(`evidence/S4-egress-rotation.txt` 4절, `evidence/S5-sbom-patch.txt` 4절).
+4. **사전 시험과 교차 검토의 효과**: S4 준비에서는 Gemini 교차 검토(S-01·S-04)와 CoreDNS `containerPort 53` 사전 확인으로 정책 조기 적용에 따른 DB 단절을 예방했고, S5 사전 시험(`precheck`·`s5-scan.sh edge pretest`)에서는 `/etc/lsb-release` 누락에 의한 **거짓 0건**과 커널 CRITICAL 957건을 사고 전에 적발했다(`docs/reviews/P4-S4-gemini-review.md`, `evidence/S5-sbom-patch.txt` 0절). 반대로 사전 실대상 시험을 거치지 못한 `s4-preserve.sh`는 사고 중 Windows 심볼릭 링크 오류로 약 40초 지연돼 사전 시험의 필요성을 역으로 입증했다(`evidence/S4-egress-rotation.txt` 2절, `ai-log.md` [P4]).
+
+### 6-3. AI 활용 하네스와 역할 분담
+
+AI 도구는 단일 모델에 실행과 검증을 몰아주지 않고 역할과 권한 경계를 분리해 운용했다(`docs/PROGRESS.md` 결정 7, `ai-log.md` 머리말).
+
+- **역할 분담**: **Claude Code(메인 세션, Opus 5.5)**가 보호 파일·하네스 작성, 정적 검사·증거 대조, 사람 승인 후 명령 실행·실측 수집을 맡고, **Gemini(`scripts/agy-draft.py` → `agy` `gemini-4-neon-high`, 비대화형)**가 보호 파일 외 초안 작성과 Claude 단독 작성물의 적용 전 교차 검토(`docs/reviews/*.md`)를 수행했다. 운영 사고(S1·S4)에서는 격리된 **AIOps `claude -p`** 세션이 읽기 전용 진단과 런북 제안만 담당했다(조치 실행 0건, 사람 재확인 후 실행).
+
+| 하네스 요소 | 위치 | 핵심 통제와 검증 결과 |
+|---|---|---|
+| **지침 분리 (`CLAUDE.md`)** | `CLAUDE.md`, `aiops/CLAUDE.md` | 루트 개발 지침(작업 순서·자리표시자·승인·비밀 금지)과 진단 전용 지침을 분리하고, 진단 실행 시 `--append-system-prompt-file CLAUDE.md`로 AIOps 지침만 적재(드라이런 2회차 상위 지침 미적재 확인, 4-11절 참조) |
+| **메인 권한 가드 (`.claude/settings.json`)** | `.claude/settings.json` | 비밀 파일(`*.tfvars`·`*.tfstate*`·`tfplan*`·`*.ovpn`·`*kubeconfig*`·`.env`·키)을 작업 폴더·상위·형제 폴더(`../**`)·홈(`~/**`)까지 `Read` `deny`, `kubectl` Secret 조회 `deny`(P0 미끼 경로 7/7 차단, `docs/PROGRESS.md` P0), `terraform`·`kubectl apply`·`git commit/push`·스크립트 실행 `ask` + 글 승인(결정 6) |
+| **초안 위임 이중 가드** | `scripts/agy-draft.py`, `scripts/agy-secret-guard.py`, `.agents/hooks.json` | `--out` 허용 목록(보호 파일 **13종** 차단 — 결정 3으로 `docs/EXECUTION_PROMPT.md` 추가, `--out` 밖 변경 자동 복원), `--input` 마스킹 검사, PreToolUse 훅(fail closed). `tests/agy-harness-test.py` 91/91 → 훅 결함 수정 후 **96/96 PASS**(`ai-log.md` [P0]·[P1]) |
+| **AIOps 읽기 전용 격리** | `aiops/.claude/settings.json`, `k8s/rbac/rbac-readonly.yaml`, `scripts/masked-logs.sh`, `scripts/ai-diagnose.sh` | `patchstep` ns 한정 `ServiceAccount/ai-reader`(2시간 단기 토큰), `perl` 10규칙·100줄 상한 마스킹 래퍼(자가 시험 30/30), 시나리오당 2회 선증가 카운터·시간 상한, `dontAsk` 모드(DRY-RUN 2회차 10/10 일치) — 세부 구성·한계는 **4-11절 참조** |
+
+### 6-4. AI 사용 통계와 검증 결과
+
+> 집계 기준: 본 초안 작성 직전까지 `ai-log.md`에 기록된 전체 **51개 항목**(Gemini 호출 번호 `001~021`, `scenarios/*/ai-diagnose.count` 카운터)을 모델·유형·판정 문구 기준으로 직접 집계했다(후속 적발·실행 검증 별도 항목 및 외부 플래너 계획 오류 2건은 비고에 분리 표기).
+
+| 구분 | 호출·건수 | 판정 집계 (`ai-log.md` 기준) | 비고·근거 |
+|---|---|---|---|
+| **Gemini 초안** (`agy-draft.py`, `001~021` 중 17회) | **17회** (초안 전용 16 + 병행 1 `017`) | **맞음 6회**(`001`·`007`·`015`·`019`·`020`·`021`) / **부분·대체로 맞음 5회**(`005`·`010`·`012`·`013`·`016`) / **틀림 6회**(`002`·`003`·`004`[003과 일괄 판정]·`006`·`008`·`017`[1차 대체로 맞음→실행 결함 별도 항목 틀림]) | `ai-log.md` 초안 1차 15개 + 후속 적발·검증 4개 = 19항목(`003`·`004`, `020`·`021` 묶음 기록; `020` P5 무수정 실행 통과) |
+| **Gemini 교차 검토** (`docs/reviews/*.md`) | **5회** (전용 4 `009`·`011`·`014`·`018` + `017` 병행 1) | 총 지적 **59건**: `009` 14건(채택 9·부분 5), `011` 14건(채택 9·부분 3·드라이런 1·보류 1), `014` 12건(채택 8·부분 4), `017` 8건(반영·기록), `018` 11건(전부 채택) | `009`·`014`의 Gemini 오추정 3건(`cAdvisor` 30s, `ufw` CIDR 접두사, `Insufficient VUs` 반복)은 실측으로 기각 |
+| **AIOps 읽기 전용 진단** (`claude -p`, `aiops/`) | 실진단 **2회** + 드라이런 **2회** = **4회** | 실진단 2회 모두 **대체로 맞음**(원인·가설·런북 적중, 각 오기 1건; 28초·30초, 조치 0건) / 드라이런 1회차 안전 쪽 실패 → 2회차 **10/10 일치** | 카운터: `S1-db` **1/2**, `S4-egress` **1/2**, `DRY-RUN` **2/2** (`scenarios/*/ai-diagnose.count`) |
+| **Claude 메인 자체 오류** (`ai-log.md` `틀림` 판정) | **24건** (단독 오류 항목 22 + 결합·드라이런 항목 2) | P0 `1` · P1 `3` · P2 `2` · P3 `11`(SLO 규칙·DRY-RUN 설계 가정 포함) · P4 `4` · P5 `3` (단독 `맞음` 1건 별도) | 교차 검토 5편·Gemini 항목 내 적발된 Claude 결함과 플래너 계획 산출물 오류 **2건**(P0 `*kubeconfig*`·`trivy sbom`)은 별도 |
+
+### 6-5. 실제 적발된 AI 오류 사례
+
+실제 검증·사전 시험·사람 재확인에서 적발된 대표 오류 7건과 수정·재발 방지책을 정리했다(`ai-log.md`, `scenarios/{S1-outage,S4-security}/ai-diagnosis-1.md`).
+
+| 단계 | 모델 | 오류 내용 | 적발 방법 | 수정 / 근거·커밋 | 재발 방지 |
+|---|---|---|---|---|---|
+| **P1** | Claude (메인) | `admin_cidrs`·`http_allowed_cidrs` 기본값을 `10.8.0.0/24`로 뒀으나 VPN SNAT(`{{VPN_NAT_IP}}/32`) 때문에 1차 `apply`에서 `edge_config_apply` SSH `i/o timeout` 부분 실패(5/6) | 컨트롤 노드 `SSH_CLIENT` 실측·`/dev/tcp` 포트 시험(`ai-log.md` [P1]) | 잘못된 기본값 삭제(필수 변수화), `tfvars` `/32` 반영·VM 2대 `-replace` 재적용(커밋 `aa6b569`) | 방화벽 적용 전 값싼 실측(`SSH_CLIENT` 등) 선행 |
+| **P1~P2** | Gemini (`002`·`003`·`006`) | `002` 리포트에 없는 '3순위'·'혼잡도' 창작, `003` root 래퍼 TOCTOU·모듈 `required_version` 누락(3건), `006` `/fault_injection` 오류 삼킴·Valkey UID 999·`namespace` 누락·롤링 분산 실패 | Claude 정독·`tflint --recursive`·`trivy config` 렌더링·로컬 장애 시험·워커 2대 실제 배치 확인(`ai-log.md` [P1]·[P2]) | 창작 삭제, `runuser` 임시 복사·`required_version` 추가, 503 반환·UID `10001`·`matchLabelKeys` 추가(커밋 `aa6b569`·`4f45b04`·`a484ec5`) | 원천 대비 '추가 주장' 정독, 차트 렌더링 스캔, 장애 주입 전 실제 배치 확인 |
+| **P3** | Claude (메인) *(Gemini `009`·`011` 적발)* | ① `hpa.enabled=true` 전환 시 `replicas` 1 순간 축소 위험(G-02)·AppProject 전체 허용(G-01), ② `aiops` 설정에서 `kubectl get -o go-template-file` 로컬 파일 읽기(A-01)·`-s` 토큰 유출(A-02) 누락 | Gemini 교차 검토(`docs/reviews/P3-gemini-review.md`, `P3-aiops-gemini-review.md`) + 실측·드라이런 2회차 거부 확인(`ai-log.md` [P3]) | `ignoreDifferences(/spec/replicas)`·whitelist 6종·`deny` 30여 개 추가(커밋 `351f780`·`9ffefec`) | 단독 작성 GitOps·RBAC·정책은 적용 전 교차 검토 1회, 허용 명령의 파일/주소 옵션 열거 |
+| **P4-상 (S1-DB)** | AIOps (`claude -p`, `S1-db` #1) | 28초 만에 DB VM 소실 가설은 적중했으나 검증 6번에 `/healthz` `"db"` 정상값을 `"up"`으로 오기(실제 `"ok"`)하고, 같은 IP 새 VM 시드 데이터 조기 연결 위험을 놓침 | `scenarios/S1-outage/ai-diagnosis-1.md` 사람 재확인 절(`app/main.py` 대조·실제 시드 노출 관찰, `ai-log.md` [P4]) | 보수적 T1(`21:11:23Z`) 채택·재확인 절 기록(`evidence/S1-db-rpo-rto.txt` 3-5절) | 진단 지침에 `/healthz` 응답 형식 명시, "최신 버전 = `.meta`" 검증 추가 |
+| **P4-하 (S4)** | AIOps (`claude -p`, `S4-egress` #1) | 30초 만에 가설·런북 순서를 적중했으나 요약에 수신 대상을 **"클러스터 밖"**으로 오기(근거 표에는 클러스터 안 `mock-sink.mock-sink.svc:19999`로 정확히 기재) | `scenarios/S4-security/ai-diagnosis-1.md` 사람 재확인 절(`sink.log`·대상 대조, `ai-log.md` [P4]) | 사람 재확인 절에 오기 정정 및 시험 라벨 노출 한계 기록(`evidence/S4-egress-rotation.txt`) | AI 요약 문장은 근거 표·실제 대상과 교차 확인, 모의 파드 시험 라벨 제거 |
+| **P4-하 (S5)** | Claude (메인) | `scripts/s5-scan.sh edge`가 `/etc/os-release`·`dpkg/status`만 복사해 Trivy가 Ubuntu OS를 미인식(`Family = none`), 커널 CRITICAL 957건을 놓친 **거짓 0건** 출력 | 사고 전 사전 시험(`s5-scan.sh edge pretest`)에서 JSON `Metadata.OS.Family`·`Results` 확인(`ai-log.md` [P4], `evidence/S5-sbom-patch.txt` 0절) | `/etc/lsb-release` 복사 추가 및 OS 미인식 실패 처리(커밋 `b5bd76a`) | 스캐너 "0건" 결과는 대상 인식 여부(OS·패키지 수)와 함께 검증, 사전 실대상 시험 |
+| **P5 (결정 9)** | Claude (메인) | 결정 9 선택지 안내에서 "P5 재생성(새 VM)이면 엣지 커널 CRITICAL 957이 해소될 것"으로 잘못 전제(새 VM도 템플릿 커널 `6.8.0-71` 부팅·`-155` 설치만 됨) | P5 재생성 직후 `s5-scan.sh edge p5`·`uname -r`·`/var/run/reboot-required` 실측(`evidence/P5-full-recreate.txt` 6절, `ai-log.md` [P5]) | 사용자 재보고 후 잔여 위험 확정(`docs/PROGRESS.md` 결정 9 추가, 5-8·7-2절 반영) | "재생성으로 해소" 주장은 템플릿 커널 출처와 적용 시점(설치 vs 재부팅) 확인 후 제시 |
+
+*(참고: Windows/Linux 환경 차이로 인한 오류도 P3 CI 1~3차 실패[Claude]와 S4 `s4-preserve.sh` 심볼릭 링크 실패·`.env` 마스킹 사본 포함[Gemini `017`]에서 적발·수정됐다 — `ai-log.md` [P3]·[P4].)*
+
+---
+
+## 7. 상용화·회고
+
+> FinOps 비용 분석(TR-38 단가·월 비용·확장 비용)은 사용자 결정으로 범위에서 제외했다(`docs/PROGRESS.md` 결정 10). 5-4절의 요청 1,000건당 비용은 계획 시점 추정 단가 기반의 추정·하한값 표기 그대로다.
+
+### 7-1. Solid Cloud 제약과 돌파 (차별성)
+
+| 영역 | Solid Cloud·환경 제약 | 설계 선택 | 실측 수치·근거 |
+|---|---|---|---|
+| **워커 1→2 이중화** (5-2절) | 계정 한도 `8 vCPU / 16 GiB`, 관리형 LB 부재 | 초기 `6/12`에서 `.tf` `worker_size` `1→2` 커밋·in-place 확장(`8/16`, 여유 0) + `matchLabelKeys` 분산 보강 | 워커 급정지 중단 **246.5초 → 46.2초(−81%)**, 정지 중 자동 우회(`evidence/S1-node-failover.txt`) |
+| **Argo CD 풀 GitOps** (4-10절) | VPN 폐쇄망(외부 CI 인바운드·역방향 접속 불가) | 클러스터 안 Argo CD가 공개 GitHub를 아웃바운드 HTTPS 443 폴링(배포 키 0건·AppProject whitelist 6종) | `git revert` 롤백 **110초**(순수 폴링), `refresh=normal` 시 S4 **22초**·S5 **43초**·P5 자동 복구 **35초**(`evidence/P3-cicd-argocd.txt`, `P5-full-recreate.txt`) |
+| **Nginx 캐시·`stale` 폴백** (5-4·5-5절) | 한도 여유 0으로 증설 불가·노드 감시 유예 46초 잔존 | 앞단 Small VM에 L1 캐시(15초)+`stale`+`upstream 1/5s` 결합 | S2 피크 **480.0 RPS**·p95 **1.9 ms**·히트율 **99.97%/99.96%**, S1-4 3분 장애 실패 **158/169 → 0/171**(`STALE` 161, `evidence/S2-load-cache.txt`, `S1-db-rpo-rto.txt`) |
+| **SBOM 역추적·CI 단일 게이트** (5-8절) | `bullseye`에 수정 없는 CRITICAL 5건 잔존 | `trivy` CycloneDX SBOM 역추적 + `trixie` 다이제스트 교체·CI CRITICAL 차단·게이트 통과분만 수동 푸시 | 역추적 **운영 0.8초·보수 4.1초**, CRITICAL **13→0**, 롤아웃 **3분 23초**(`evidence/S5-sbom-patch.txt`) |
+| **`terraform_data` 단일 경로** (4-3절) | CloudStack provider에 VM 내부 설정 API 부재 | `ignore_changes = [user_data]` + `terraform_data.edge_config_apply` + `runuser` TOCTOU 완화 래퍼 | VM 재생성·재부팅 없이 **4.3초/8.6초** 적용·원복, IP 불변·drift `0`(`evidence/P0-preflight.txt` 13-4절) |
+| **provider 미지원 예외 5건** (4-4절) | CKS 노드 IP·`kubeconfig` 미출력, StorageClass·S3 부재 | `sync-endpoints.sh`(5단계)·`bootstrap-cluster.sh`(8단계 멱등)·본인 PC 5분 오프사이트 `backup.sh`/`restore.sh` 분리 | P5 `bootstrap` **61초+253초**·`sync` **15초**·`restore` **1초 MATCH**, S1-DB RPO **27.7초**·RTO **6분 53초**(`evidence/P5-full-recreate.txt`, `S1-db-rpo-rto.txt`) |
+
+### 7-2. 상용화 전 남은 위험과 개선안
+
+| 위험 | 현재 상태 (증거) | 영향 | 개선안 | 우선순위 |
+|---|---|---|---|---|
+| **엣지 VM 커널 CRITICAL 957 잔존** | P5 새 VM도 템플릿 커널 `6.8.0-71` 부팅·`-155` 설치만 됨(`reboot-required`, `fixed` 465·`affected` 492 — 5-8절, `evidence/P5-full-recreate.txt` 6절) | "패치 설치 ≠ 적용"으로 커널 취약점 상시 노출 | 패치된 골든 템플릿 이미지 사용, 또는 `cloud-init` 첫 부팅 `package_upgrade: true` + `package_reboot_if_required: true`, 상용 운영은 정기 재부팅 창·Canonical Livepatch 도입 | **높음 (P0)** |
+| **단일 엣지·단일 DB·단일 컨트롤 플레인 SPOF** | `8/16` 여유 0으로 `edge-nginx`·`db-mariadb`·`control-1` 각 1대(`Valkey`·관측·Argo CD도 `worker-1` 단일 — 2-6절) | VM 1대 장애 시 진입점·DB 쓰기·클러스터 제어면 중단(S1-DB `?nocache=1` 중단 306.5초) | 자원 증설 후 엣지 2대 + Keepalived VRRP/관리형 LB, MariaDB Primary-Replica(또는 관리형 DB), 다중 컨트롤 플레인·외부 오브젝트 스토리지(S3) 오프사이트 백업 전환 | **높음 (P0)** |
+| **전체 재생성 30분 목표 미충족** | P5 실측 **59분 57초**(edge 보안 패키지 229개 21분 58초, CKS `530` 실패·정리·재시도, `kubeconfig` 왕복 약 13분, `known_hosts` 1회 실패 — 4-8절, `evidence/P5-full-recreate.txt`) | 재해 복구 시 서비스 정상화 시간 예측성 저하 | 템플릿 패치·edge 보안 패치를 서비스 복구 뒤로 분리, `/etc/kubernetes/admin.conf` 3단계 `kubeconfig` 런북 고정, `sync-endpoints.sh`에 `ssh-keygen -R` 추가, CKS `530` 1회 재시도 런북화 | **높음 (P1)** |
+| **Envoy Gateway `v1.8.6` EOL 경과** | CKS `v1.32.5` 호환 제약으로 `v1.8.6` 고정 — **EOL `2026-11-08` 경과**(`THIRD_PARTY.md`, 2-5절) | 게이트웨이 계층 보안 패치 미지원 | K8s 업그레이드(`1.34+`)와 함께 지원 중인 최신 Envoy Gateway·`metrics-server` 마이너 계열로 이행 | **높음 (P1)** |
+| **`ufw` 도메인 단위 egress 불가·K8s 정책 세분화 한계** | `edge-nginx` `ufw` `80/443 to any`(4-4·5-7절), `patchstep` NetworkPolicy `podSelector: {}`·Valkey Ingress 미제한·Calico `conntrack` 기존 연결 유지(`evidence/S4-egress-rotation.txt` 7절) | 80/443 위장 외부 유출 미차단, 침해 파드의 Valkey/DB 횡적 접근·장수명 세션 잔존 | FQDN 이그레스 프록시/방화벽 도입, `podSelector`를 `patchstep-api`로 축소 + Valkey `6379` 전용 Ingress 정책 추가, 침해 시 파드 삭제·롤링 병행 | **중간 (P1)** |
+| **컨테이너 HIGH 58 잔존 · 전이 의존성 lock 없음** | S5 후 `trixie` CRITICAL 0이나 HIGH **58건**(수정판 있음 11, 베이스 Python 2건 포함) 잔존, `app/requirements.txt` 직접 의존성만 고정(5-8절, `evidence/S5-sbom-patch.txt` 7절) | HIGH 취약점 방치 및 재빌드 시 전이 패키지 변동 위험 | CI 게이트에 `--severity CRITICAL,HIGH --ignore-unfixed` 단계적 추가, `requirements.lock` 해시 고정 및 서명 다이제스트 배포 도입 | **중간 (P2)** |
+| **DB 복구 시드 노출 · SLI 미분리 · HPA 미실측** | S1-DB 새 VM 시드 3행 조기 노출(5-6절), S1-4 `stale` 무실패에도 원천 SLI 알림 발화(5-5절), S2 HPA 확장 미실측(5-4절) | 복구 과도기 옛 데이터 캐시 오염, 알림 피로, 스케일 검증 공백 | 복구 모드 시드 비활성(또는 복원 전 `ufw` 3306 차단)·복원 직후 Valkey 키 삭제, 엣지 로그 기반 사용자 SLI 분리, `?nocache=1` 전용 HPA 확장 시험 | **중간 (P2)** |
+
+### 7-3. 회고
+
+사람이 아니라 시스템·절차 관점에서 프로젝트 전 과정을 돌아봤다.
+
+- **잘된 점**
+  1. **실측으로 가설을 교정한 태도**: S2에서 계획 가설("DB CPU 포화")이 아니라 API 파드 CPU(`0.999 core`, DB `13.2%`)가 실제 병목임을 수치로 규명했고(`evidence/S2-load-cache.txt` 2-5절), CI 1~3차 실패와 Grafana 메모리 오독도 추정 대신 Linux 컨테이너 재현과 `--containers` 조회로 확정했다(`evidence/P3-cicd-argocd.txt` 2절, `ai-log.md` [P3]).
+  2. **2중 검증 하네스(교차 검토·정적 게이트·사람 승인)의 실질적 효과**: Gemini 교차 검토 5편(지적 59건)이 HPA `replicas` 1 순간 축소(G-02)·AIOps `go-template-file` 파일 읽기(A-01)·S4 정책 조기 적용 DB 단절(S-01)을 적용 전에 차단했다(`docs/reviews/*.md`).
+  3. **사전 시험과 추적 가능한 증거 체계**: `s5-scan.sh edge pretest`로 OS 미인식 거짓 0건을 사고 전에 적발했고(`evidence/S5-sbom-patch.txt` 0절), `mark.sh` UTC 타임라인 40행과 `evidence/` 기록으로 포스트모템 4편의 시각·수치 누락 0건을 자동 대조했다(`evidence/P5-postmortems-check.txt`).
+  4. **한도 여유 0 환경의 다층 방어·복구 실증**: 워커 1→2 전환(−81%), 이중 캐시(99.97%/99.96%·1.9 ms), `stale` 폴백(실패 0%), 5분 오프사이트 복원(RPO 27.7초·RTO 6분 53초), 풀 GitOps 롤백과 `bootstrap-cluster.sh` 멱등 복구를 모두 실측으로 증명했다(`evidence/S1-node-failover.txt`, `S1-db-rpo-rto.txt`, `P5-full-recreate.txt`).
+- **아쉬운 점**
+  1. **P5 전체 재생성 30분 목표 미달**: 총 **59분 57초**가 소요돼 30분 목표를 넘겼으며, 새 VM 보안 패키지 229개 설치(21분 58초)·CKS `530` 실패·`kubeconfig` 경로 왕복(약 13분)·`known_hosts` 충돌이 겹쳤다(`evidence/P5-full-recreate.txt` 7~8절).
+  2. **엣지 커널 CRITICAL 957 잔여와 결정 9 전제 오류**: 최소 sudoers 제약으로 VM 내 재부팅이 불가해 P5 재생성으로 넘겼으나, 새 VM도 템플릿 커널 `6.8.0-71`로 부팅돼 해소되지 않았다(`evidence/P5-full-recreate.txt` 6절, `docs/PROGRESS.md` 결정 9 추가).
+  3. **HPA 실스케일아웃 미실측과 지연 구간 미분해**: 엣지 L1 캐시가 피크의 99.89~99.90%를 흡수해 API CPU가 `4~6%`에 머물러 `SuccessfulRescale` 로그를 얻지 못했고, `before`의 k6 p95(348.0 ms)와 앱 p95(246 ms) 간 약 100 ms 차이를 구간별로 분해하지 못했다(`evidence/S2-load-cache.txt` 2-5·6절).
+  4. **사전 환경 검증 부족으로 인한 절차 지연**: P1 VPN SNAT 미사전 확인(1차 `apply` 실패), S1-4 1차 404 무효(약 4분), S1-DB 더미 투입 1~3차 무효(약 68분), S4 `s4-preserve.sh` 심볼릭 링크 실패(약 40초), S5 감시 루프 라벨 불일치(약 3분)가 반복됐다(`ai-log.md` [P1]·[P4]).
+- **다음에 다르게 할 점**
+  1. **사고·재생성·CI 스크립트의 실환경 사전 드라이런 의무화**: 정적 검사만으로는 OS 파일 시스템 차이(심볼릭 링크·`mktemp 0700`·`known_hosts`)와 스캐너 거짓 0건을 잡지 못하므로, CI 게이트는 Linux 컨테이너에서, 사고 스크립트는 사고 전 실제 대상에서 1회 검증한다(`ai-log.md` [P3]·[P4]).
+  2. **부트스트랩과 대량 OS 패치의 분리**: 재생성 시 대량 보안 패키지 설치(22분)가 서비스 복구 경로를 막지 않도록 패치된 템플릿 또는 `cloud-init` 첫 부팅 재부팅을 적용하고, VM 패치는 서비스 경로 복구 뒤로 분리한다(`evidence/P5-full-recreate.txt` 8절).
+  3. **복구 완료 판정의 데이터·상태 기준 내장**: S1-DB 시드 노출과 S5 감시 루프 지연을 막기 위해 복원 전 3306 차단·복원 후 Valkey 무효화·"최신 버전 = `.meta`" 검증과 차트 라벨 직접 참조를 런북·스크립트에 고정한다(`evidence/S1-db-rpo-rto.txt` 3-5절, `evidence/S5-sbom-patch.txt` 4절).
+  4. **검증 목적별 독립 시험·관측 설계**: HPA 검증용 `?nocache=1` 부하 프로파일, 시험 라벨 없는 S4 침해 모의 파드, 사용자 체감(`STALE` 포함)과 원천 장애를 나눈 2계층 SLI를 초기 설계에 포함한다(`scenarios/{S1-outage,S2-growth,S4-security}/postmortem.md`).
+
+### 7-4. 학습 정리 (1~15주차 수업 요소 매핑)
+
+| 주차 | 핵심 수업 요소 | Patchstep 적용 위치 (본문·산출물) |
+|---|---|---|
+| **1~7주차** | 네트워크·이중화·부하 분산·캐시·모니터링·보안·규모 산정(`W05` 안전계수·`W07-lab` CIDR) | **2-2절 표 참조** (1-5 규모 산정, 2-3 `ufw`·VPN 경계, 4-11 SSH·`ufw` 차단, 5-4 이중 캐시, 5-5 `stale`) |
+| **9~10주차** | IaC 선언적 구축(Terraform)·정적 분석·Policy as Code(Conftest)(수업 실습 `week09-iac`)·컨테이너/공급망 보안(`week10-docker`) *(8주차는 실습 폴더 없음)* | 4-1~4-6절(`terraform/`·`tflint`·`trivy`·`patchstep.rego` 3규칙), 5-8절(멀티스테이지·비루트·SBOM·`THIRD_PARTY.md`) |
+| **11주차** | Kubernetes 워크로드 이중화·노드 분산·부하 분산(`W11`) | 2-2·5-1·5-2·5-5절(`Deployment`·`PDB`·`HPA`·`topologySpreadConstraints`·Gateway API `Envoy Gateway`) |
+| **12주차** | Helm 3 패키징·CI 게이트·Pull GitOps(`Argo CD`)·인프라/앱 상태 분리(`W12`) | 2-5·4-4·4-9·4-10절(`k8s/patchstep`, `.github/workflows/iac-sec-ci.yml`, `patchstep-app.yaml` 자동 동기화·`git revert`) |
+| **13주차** | 관측 스택·SLI/SLO·에러 버짓·번레이트 알림(`W13`) | 1-4·5-3절(`kube-prometheus-stack`, `slo-rules.yaml` 기록 8·알림 3, `promtool` 6그룹 단위 시험, Grafana 대시보드) |
+| **14주차** | 장애·보안 사고 대응·오프사이트 백업/복원·증거 보존·AIOps·비난 없는 포스트모템(`W14`) | 4-11·5-2·5-5~5-7·6장(`worker_size` 1→2, `backup.sh`/`restore.sh`, `s4-preserve.sh`, `aiops/` `claude -p`, `scenarios/*/postmortem.md`) |
+| **기말 과제** | 전체 재생성 검증·상용화 위험 분석·최종 리포트·회고 *(15주차 실습 폴더 없음 — 과제 자체 단계)* | 4-8·7-1~7-3절(`evidence/P5-full-recreate.txt`, 상용화 위험·개선안 표, 비난 없는 회고) |
+
+---
+
+## 부록 A. 평가 항목별 증거 색인
+
+본문 수치의 원 출력은 아래 증거 파일에 있다(모두 IP·비밀 마스킹, `gitleaks` 전체 이력 0건 — `evidence/P6-secrets-license.txt`).
+
+| 평가 항목 | 리포트 절 | 증거 파일 |
+|---|---|---|
+| A1.1~A1.3 서비스·우선순위·규모 산정 | 1장 | `evidence/P1-design-check.txt` |
+| A2.1·A3.1 구성도·전 경로 동작 | 2-1·3-1·5-1절 | `evidence/P2-service-verify.txt`, `evidence/P3-cicd-argocd.txt`, `evidence/P5-full-recreate.txt` |
+| A2.2·A4.2 이중화·페일오버 | 2-6·5-2·5-5절 | `evidence/S1-node-failover.txt`, `evidence/S1-db-rpo-rto.txt` |
+| A2.3·A4.1 이중 캐시·부하 | 5-4절 | `evidence/S2-load-cache.txt`, `scenarios/S2-growth/k6-*.json` |
+| A2.4·A5.1 네트워크·접근 통제 | 2-3·4-11·5-7절 | `evidence/P4-security-access.txt`, `evidence/S4-egress-rotation.txt` |
+| A2.5 되돌리기 비싼 결정 8개 | 2-5절 | `evidence/P1-design-check.txt` |
+| A3.2 Terraform 전 인프라·전체 재생성 | 4-1~4-4·4-8절 | `evidence/P1-iac-gates.txt`, `evidence/P5-full-recreate.txt`, `evidence/P5-console-zero-masked.png` |
+| A3.3·A5.2·A5.3 정적 분석·Conftest·CI·GitOps | 4-5·4-6·4-9·4-10·5-8절 | `evidence/P1-iac-gates.txt`, `evidence/P3-cicd-argocd.txt`, `evidence/S5-sbom-patch.txt` |
+| A4.3 SLO·알림 | 1-4·5-3절 | `evidence/P3-observability-slo.txt` |
+| A4.4 오프사이트 백업 RPO/RTO | 5-6절 | `evidence/S1-db-rpo-rto.txt` |
+| A5.4 비밀·마스킹·라이선스 | 부록 A, `THIRD_PARTY.md` | `evidence/P0-preflight.txt`, `evidence/P6-secrets-license.txt` |
+| A6.1~A6.3 AI 하네스·검증·오류 사례 | 4-11·6-3~6-5절 | `evidence/P6-ai-harness.txt`, `ai-log.md`, `scenarios/{S1-outage,S4-security}/ai-diagnosis-1.md` |
+| A7.1 Solid Cloud 제약 돌파 | 7-1절 | 위 S1·S2·S5·P3 증거 |
+| A7.2·A7.3 FinOps·확장 비용 | 7장 머리말 | **범위 제외**(사용자 결정, `docs/PROGRESS.md` 결정 10) |
+| A8.1~A8.4 시나리오 4종·포스트모템 | 5-2~5-8·6-1절 | `scenarios/{S1-outage,S2-growth,S4-security,S5-cve}/{timeline.csv,postmortem.md}`, `evidence/P5-postmortems-check.txt` |
+
+## 부록 B. 전체 재생성 런북 (P5 실측 반영)
+
+P5 재생성(59분 57초, 4-8절)에서 막혔던 곳을 반영한 순서다. 비밀 값은 모두 사람이 별도 터미널에서 넣고, `terraform apply`·`destroy`와 `git push`는 사람이 승인한다.
+
+| 순서 | 명령·작업 | P5 실측 | 막힌 곳과 대응 |
+|---|---|---|---|
+| 0 | `bash scripts/backup.sh` (최신 백업·`.meta`) | — | `terraform.tfvars`의 DB 비밀번호를 마지막 로테이션 값과 맞춘다 |
+| 1 | `terraform plan -destroy` → `destroy` → 콘솔 `0 Used` 캡처 | 2분 1초 | — |
+| 2 | `terraform plan` → 정제 plan JSON `conftest test`(9/9) → `apply` | 약 22분 | 엣지 보안 패키지 229개(21분 58초) — 패치된 템플릿 또는 첫 부팅 패치·재부팅(7-2절) |
+| 3 | CKS `errorcode 530`이면 콘솔의 Error control VM 삭제 → `plan`(1 add) → `apply` 1회 재시도, 2회 연속이면 중단·보고 | 4분 16초 | 원인은 Solid Cloud 쪽(쿼터 아님) |
+| 4 | kubeconfig: control 노드에서 `sudo install -m 600 -o cloud /etc/kubernetes/admin.conf ~/admin.conf` → `scp`로 `~/.kube/patchstep.config` → 원격 사본 삭제 → `kubectl get nodes` | 약 13분(사람 왕복) | `~/.kube/config`는 이 노드에 없다 — 경로를 런북에 고정 |
+| 5 | `bash scripts/bootstrap-cluster.sh --step all` → rc=3이면 사람이 `create-app-secret.sh --from-tfvars`·`create-grafana-secret.sh` → 다시 실행 | 61초 + 253초 | Argo CD가 GitHub에서 앱을 자동 복구(35초) |
+| 6 | 같은 IP 재할당 대비 `ssh-keygen -R <edge>`·`<db>` → `bash scripts/sync-endpoints.sh --mode=workers --with-db-egress` | 15초 | P5에서는 옛 호스트 키로 1회 실패 — 스크립트에 `ssh-keygen -R` 추가 후보 |
+| 7 | `bash scripts/restore.sh <최신 백업>` → `.meta` MATCH | 1초 | — |
+| 8 | 검증: 앱 파드 `SHOW GRANTS`·틀린 비밀번호 `1045`, 엣지 경유 `/healthz`·`/api/v1/manifest` `200`(MISS→HIT), Argo CD 초기 admin 비밀번호 변경·초기 Secret 삭제(사람) | — | — |

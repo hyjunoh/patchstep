@@ -11,6 +11,7 @@
   - 컷 2: 2026-12-10 20:21 KST 정지·보고(마감까지 약 87.7시간, 남은 단계 P3~P7, P2 커밋 a484ec5 push) → 사용자 결정(20:26 KST): **전부 유지**(AIOps S1·S4 하네스 준비·비상 3번 CI·비상 4번 Argo CD 모두 수행, 비상 1~2도 미발동) → P3는 새 세션에서 착수
   - 컷 3(전반): 2026-12-11 00:18 KST 고정 한 줄 알림(마감까지 약 83시간 41분, 남은 단계 P4~P7) — 시간 압박 미선언이라 정지 없이 P4-상 진행
   - 컷 3(후반): 2026-12-12 06:23 KST 고정 한 줄 알림(마감까지 약 53시간 37분, 남은 단계 P4-하~P7) — 시간 압박 미선언이라 정지 없이 P4-하 진행
+  - 컷 4: 2026-12-12 15:05 KST 고정 한 줄 알림(마감까지 약 44시간 55분, 남은 단계 P6 부록·PDF, P7) — 시간 압박 미선언이라 정지 없이 선택 부록(A 증거 색인·B 재생성 런북) 작성
 
 ## 사용자 추가 결정 (2026-12-10 13:30 KST, `docs/EXECUTION_PROMPT.md`보다 우선)
 1. **Conftest `deny_open_cidr`**: 정제된 실제 plan(`resource_changes`·`planned_values`만)에는 `ufw` 허용 CIDR이 `user_data`/`variables`에만 있어 읽을 값이 없다. → P1에서 허용 CIDR을 **비민감 변수로 노출**(예: `terraform_data.edge_config_apply`의 `input`에 `allowed_admin_cidrs`·`allowed_db_cidrs` 목록)해 실제 plan에서 검사한다. 노출이 불가하면 리포트(4장)·`evidence/P1-iac-gates.txt`에 **"`deny_open_cidr`는 합성 fixture로만 시험"**이라고 명시한다.
@@ -49,7 +50,8 @@
 - [x] P5 전체 destroy→apply·포스트모템 (D-04, D-14) — FinOps(D-15)는 결정 10으로 제외
   - [x] 준비: Gemini 020 `scripts/bootstrap-cluster.sh`(455.8초, 8단계·멱등·`--dry-run`·Secret 존재만 확인) → Claude 확인(Helm 저장소 URL 3개 로컬 대조·Envoy 배포 이름·Secret 스크립트 옵션, SC2088 억제) · Gemini 021 포스트모템 4편(329.2초) → 자동 대조(시각 73·수치 168·timeline 40행) 미일치 9건 전부 계산값/표기 차이 확인 → `evidence/P5-postmortems-check.txt` (D-14 완료)
   - [x] 전체 재생성(2026-12-12 13:35~14:35 KST): 백업 rows=5 → destroy 6개 2분 1초 → 콘솔 0 캡처 → plan 6 add·Conftest 9/9 → apply(edge 설정 21분 58초 — 새 VM 보안 패키지 229개, CKS control VM 530 실패) → 콘솔 Error VM 정리·재시도 4분 16초 → kubeconfig(`/etc/kubernetes/admin.conf`) → `bootstrap-cluster.sh` 1차 61초(Secret 없음 rc=3 의도 정지)·사용자 Secret 생성·2차 253초(Argo CD patchstep-app Synced/Healthy 35초) → `sync-endpoints` 1차 known_hosts 옛 키로 실패 → `ssh-keygen -R` → 2차 15초 → `restore.sh` MATCH 1초 → 최소 권한·앱 DB 접속·틀린 비밀번호 1045·엣지 경유 200 MISS→HIT → **총 59분 57초(목표 30분 미충족)** · 엣지 커널 재확인 957(결정 9 추가) → `evidence/P5-full-recreate.txt` (D-04 기능 완료, 시간 목표 미달)
-- [ ] P6 리포트·ai-log·gitleaks·PDF (D-16, D-17) → ★ 컷 4(조건부)
+- [x] P6 리포트·ai-log·gitleaks·PDF (D-16, D-17) → ★ 컷 4(조건부)
+  - [x] 2026-12-12 14:45~15:10 KST: Gemini 022 리포트 초안(4-4·4-8·5-8·6장·7장 상용화·회고, 386.4초) → Claude 수치 대조(토큰 253개 중 251 일치, 2개는 집계값 직접 확인, 커밋 해시 12개 유효) · 정정 7곳(6-3 없는 `evidence/raw` deny 주장 등) · 포스트모템 S1·S2·S5 이행 상태 추가 · `THIRD_PARTY.md` 실측 확정(클러스터 이미지 25종·MariaDB 10.11.14·FastAPI 0.166.0·Redis 8 라이선스 검토) · 하네스 96/96·`--out` 거부 7/7·입력 거부 2/2·`deny` 미끼 2/2·RBAC can-i → `evidence/P6-ai-harness.txt`(D-16) · `gitleaks` 전체 이력·추적 파일 0건·마스킹 전수·캡처 3장 확인 → `evidence/P6-secrets-license.txt`(D-17) · 컷 4 한 줄 알림 → 부록 A(증거 색인)·B(재생성 런북) · `docs/REPORT.pdf` 31쪽(본문 29쪽, 제목 54·수치 215 일치)
 - [ ] P7 최종 push·zip·검수 (D-18)
 
 ## P0 진행 상세
@@ -193,5 +195,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P6: REPORT 6장(시나리오 종합·AI 활용)·7장(회고·상용화 — FinOps 제외로 제목·범위 조정, P5 재생성 59분 57초·개선 후보 반영) · REPORT 머리 상태 · `THIRD_PARTY.md` trixie 반영 · `gitleaks detect --log-opts="--all"` · PDF → 컷 4(시간 압박 미선언 시 한 줄 알림). Argo CD 새 설치 초기 admin 비밀번호 변경·`argocd-initial-admin-secret` 삭제 확인. AIOps 카운터 S1-db 1/2·S4-egress 1/2.
+- P7: 공개 GitHub 최종 push·CI Green 확인 → 학번·이름을 사용자에게 다시 물어 `{{STUDENT_ID}}_{{NAME}}_최종과제.zip` 생성(제외 파일 0건 검사) → 루브릭 대조 `evidence/P7-submission-check.txt` → 사용자 LMS 업로드(마감 2026-12-14 12:00). README 상태 줄 갱신.
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).
