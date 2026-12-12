@@ -1,0 +1,5 @@
+time_utc,label,note
+2026-12-12T03:57:25Z,주입,S5: 긴급 취약점 공지 가정 — 배포 이미지 4f45b04(python:3.11.4-slim-bullseye) 베이스 CRITICAL CVE, edge-nginx 점검 착수
+2026-12-12T03:57:48Z,감지,S5: SBOM 역추적 — 이미지 CRITICAL 13(영향 패키지 식별) · edge 사용자 영역 CRITICAL 0·커널 잔여 · Server 버전 헤더 노출
+2026-12-12T03:58:59Z,완화,S5: edge security_patch_enabled apply(03:58:23→03:58:49Z, 26.4초) — server_tokens off·Server: nginx, unattended-upgrade 3패키지
+2026-12-12T04:04:08Z,복구,S5: 패치 이미지 5658d0b 롤아웃 완료(Argo CD Healthy 04:00:48Z)·컨테이너 CRITICAL 0·edge 사용자 영역 CRITICAL 0·Server: nginx·/healthz·manifest 200 검증 완료 (커널 잔여는 결정 9로 P5 재확인)

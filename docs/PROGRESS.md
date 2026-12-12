@@ -41,8 +41,9 @@
 - [ ] P4-하 S4 + S5 (D-12, D-13)
   - [x] S4 준비(06:25~06:55 KST): egress NetworkPolicy 템플릿(Claude, `networkPolicy.egress.enabled` 기본 false)·Gemini 017 초안 4종(mock-sink·sender·preserve·rotate)과 교차 검토 8건(S-01 기본값 false 채택 등) → 정적 검사 통과 → 사람 diff·준비 커밋 8ea582a → ai-reader 재발급(21:44Z, 2h) → mock-sink 배포·자체 확인
   - [x] S4 실행(2026-12-12 06:45~06:52 KST, 단계마다 사람 승인): T0 21:45:42Z 파드 2 MiB/s·엣지 1 KiB/s 모의 송신 → `PatchstepEgressSpike` firing **T0+61초** → AI 진단 S4-egress 1회(30초, 카운터 1/2, '계획된 시험' 가설 1순위·런북 일치·'클러스터 밖' 오기 1건) ∥ `s4-preserve.sh` 1차 실패(Windows 심볼릭 링크) → 수정 재실행 8초 → 1차 차단(`helm template … --set networkPolicy.egress.enabled=true | kubectl apply` + `sync-endpoints --with-db-egress` + `egress_lockdown` plan·Conftest 9/9·apply 4.8초) **감지+2분 7초** → 사용자 로테이션(6초) → 커밋 4e1d26c push → Argo CD refresh → 재배포 22초, **감지→재배포 총 5분 14초** → 차단 후 sink 수신 파드·엣지 0건, 옛 토큰 401·새 토큰 201, Argo CD가 egress-allow 인수, 엣지→Ubuntu 미러 200 → `evidence/S4-egress-rotation.txt` (D-12 완료)
-  - [ ] S5 SBOM·패치·CI 게이트 (D-13)
+  - [x] S5 SBOM·패치·CI 게이트 (D-13) — 2026-12-12 12:57~13:04 KST
     - [x] 준비(07:00~07:40 KST): 패치 베이스 `python:3.11-slim-trixie`(다이제스트 고정, CRITICAL 0 — bookworm은 CRITICAL 2로 제외) · `scripts/s5-scan.sh`(Claude) · CI CRITICAL 게이트·SBOM 강제 · `security_patch_enabled` true · 엣지 apt 락 대기(P5 새 VM부터) → Gemini 018 교차 검토 11건 전부 채택 → 사전 시험: precheck 빌드 10초·앱 의존성 포함 CRITICAL 0·`USER 10001` import OK(Python 3.11.18), `s5-scan.sh image 4f45b04` 역추적 운영 1.0초·보수 4.3초(CRITICAL 13), `edge` 1차 시험에서 OS 미인식 거짓 0건 적발(`/etc/lsb-release` 누락) → 수정 → 커널 CRITICAL 957 발견 → 결정 9 · 푸시는 CI 수동 실행(`push_image=true`, 게이트 통과 이미지만)으로 변경
+    - [x] 실행(사람 승인 묶음): T0 03:57:25Z → SBOM 역추적 운영 0.8초·보수 4.1초(CRITICAL 13: zlib1g·perl-base·libdb5.3 수정 없음 → 베이스 교체) · edge 사용자 영역 0·커널 957·`Server: nginx/1.24.0 (Ubuntu)` → 감지 +23초 → 커밋 A 5658d0b + CI 수동 실행(게이트 통과·Docker Hub 푸시 +1분 51초) ∥ plan(edge_config_apply 1건)·Conftest 9/9·apply 26.4초 → `Server: nginx` 완화 +1분 34초 → after 스캔 CRITICAL 0·HIGH 58 → 커밋 B 1608972 → Argo CD Healthy **+3분 23초** → 검증·복구 +6분 43초(감시 루프 지연 포함) → `evidence/S5-sbom-patch.txt` (D-13 완료, edge 커널은 결정 9로 P5 재확인)
 - [ ] P5 전체 destroy→apply·포스트모템·FinOps (D-04, D-14, D-15)
 - [ ] P6 리포트·ai-log·gitleaks·PDF (D-16, D-17) → ★ 컷 4(조건부)
 - [ ] P7 최종 push·zip·검수 (D-18)
@@ -188,5 +189,5 @@
   - S5 패치 베이스: `python:3.11.4-slim-bullseye`의 'no fix' CRITICAL(zlib1g·perl-base·libdb5.3) 때문에 신규 배포판 베이스로 선정해야 Critical 0 가능.
 
 ## 다음 할 일
-- P4-하 진행 중: S4 완료(2026-12-12 06:52 KST, D-12) → 다음: S5(SBOM·베이스 이미지 패치·CI CRITICAL 게이트·Docker Hub push 승인·`security_patch_enabled`) → REPORT S4·S5 절 → P5. AIOps 카운터 S1-db 1/2·S4-egress 1/2. P5 주의: S4 로테이션으로 DB 비밀번호가 바뀌어 `terraform.tfvars` `db_app_password`는 destroy 전에 사용자가 동기화, egress-allow가 켜져 있으므로 재구축 뒤 `sync-endpoints --with-db-egress` 필수. `ai-reader` 토큰 23:44Z 만료.
+- P4-하 실행 완료: S4(06:52 KST, D-12)·S5(13:04 KST, D-13) → 다음: REPORT 5장 S4·S5 절(Gemini 초안) → P4-하 종료 커밋 → P5(전체 destroy→apply·포스트모템 4편·FinOps). AIOps 카운터 S1-db 1/2·S4-egress 1/2. P5 주의: ① S4 로테이션으로 DB 비밀번호가 바뀌어 `terraform.tfvars` `db_app_password`는 destroy 전에 사용자가 동기화 ② egress-allow가 켜져 있어 재구축 뒤 `sync-endpoints --with-db-egress` 필수 ③ 결정 9 — 재생성 뒤 `s5-scan.sh edge p5`로 커널 CRITICAL 재확인 ④ 이미지 태그 5658d0b(trixie).
 - P3 사용자 작업: GitHub Actions Secrets(Docker Hub 토큰) 등록(S5 수동 푸시 전까지), 각 초안 `git diff` 확인, 커밋·push 승인. Argo CD admin 비밀번호는 사용자가 변경 완료(22:33 KST 전달) — 초기 Secret(`argocd-initial-admin-secret`)은 사용자 터미널 조회 결과 NotFound(삭제 확인).
